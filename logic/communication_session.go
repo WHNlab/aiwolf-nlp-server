@@ -16,9 +16,9 @@ type CommunicationSession struct {
 	agents          []*model.Agent
 	talkSetting     *model.TalkSetting
 	talkList        *[]model.Talk
-	remainCountMap  map[model.Agent]int
-	remainLengthMap map[model.Agent]int
-	remainSkipMap   map[model.Agent]int
+	remainCountMap  map[*model.Agent]int
+	remainLengthMap map[*model.Agent]int
+	remainSkipMap   map[*model.Agent]int
 	idx             int
 }
 
@@ -39,15 +39,16 @@ func newCommunicationSession(game *Game, request model.Request, agents []*model.
 		return nil
 	}
 
-	remainCountMap := make(map[model.Agent]int)
-	remainLengthMap := make(map[model.Agent]int)
-	remainSkipMap := make(map[model.Agent]int)
+	// エージェントの可変フィールドでキーがずれないよう、値ではなくポインタをキーにする
+	remainCountMap := make(map[*model.Agent]int)
+	remainLengthMap := make(map[*model.Agent]int)
+	remainSkipMap := make(map[*model.Agent]int)
 	for _, agent := range agents {
-		remainCountMap[*agent] = talkSetting.MaxCount.PerAgent
+		remainCountMap[agent] = talkSetting.MaxCount.PerAgent
 		if talkSetting.MaxLength.PerAgent != nil {
-			remainLengthMap[*agent] = *talkSetting.MaxLength.PerAgent
+			remainLengthMap[agent] = *talkSetting.MaxLength.PerAgent
 		}
-		remainSkipMap[*agent] = talkSetting.MaxSkip
+		remainSkipMap[agent] = talkSetting.MaxSkip
 	}
 
 	gs := game.getCurrentGameStatus()
@@ -77,7 +78,7 @@ func (s *CommunicationSession) cleanup() {
 
 func (s *CommunicationSession) allAgentsDone() bool {
 	for _, agent := range s.agents {
-		if s.remainCountMap[*agent] > 0 {
+		if s.remainCountMap[agent] > 0 {
 			return false
 		}
 	}
@@ -85,10 +86,10 @@ func (s *CommunicationSession) allAgentsDone() bool {
 }
 
 func (s *CommunicationSession) canAgentTalk(agent *model.Agent) bool {
-	if s.remainCountMap[*agent] <= 0 {
+	if s.remainCountMap[agent] <= 0 {
 		return false
 	}
-	if value, exists := s.remainLengthMap[*agent]; exists {
+	if value, exists := s.remainLengthMap[agent]; exists {
 		if value <= 0 {
 			return false
 		}
@@ -99,11 +100,11 @@ func (s *CommunicationSession) canAgentTalk(agent *model.Agent) bool {
 func (s *CommunicationSession) processSkipOver(agent *model.Agent, text string) string {
 	switch text {
 	case model.T_SKIP:
-		if s.remainSkipMap[*agent] <= 0 {
+		if s.remainSkipMap[agent] <= 0 {
 			text = model.T_OVER
 			slog.Warn("スキップ回数が上限に達したため、発言をオーバーに置換しました", "id", s.game.id, "agent", agent.String())
 		} else {
-			s.remainSkipMap[*agent]--
+			s.remainSkipMap[agent]--
 			slog.Info("発言をスキップしました", "id", s.game.id, "agent", agent.String())
 		}
 	case model.T_FORCE_SKIP:
@@ -112,12 +113,12 @@ func (s *CommunicationSession) processSkipOver(agent *model.Agent, text string) 
 	}
 
 	if text != model.T_OVER && text != model.T_SKIP && text != model.T_FORCE_SKIP {
-		s.remainSkipMap[*agent] = s.talkSetting.MaxSkip
+		s.remainSkipMap[agent] = s.talkSetting.MaxSkip
 		slog.Info("発言がオーバーもしくはスキップではないため、スキップ回数をリセットしました", "id", s.game.id, "agent", agent.String())
 	}
 
 	if text == model.T_OVER {
-		s.remainCountMap[*agent] = 0
+		s.remainCountMap[agent] = 0
 		slog.Info("発言がオーバーであるため、残り発言回数を0にしました", "id", s.game.id, "agent", agent.String())
 	}
 
@@ -161,7 +162,7 @@ func (s *CommunicationSession) processText(agent *model.Agent, text string) stri
 
 		if mentionIdx != -1 {
 			remainLength := baseLength
-			if value, exists := s.remainLengthMap[*agent]; exists {
+			if value, exists := s.remainLengthMap[agent]; exists {
 				remainLength += value
 			}
 			mentionBefore := text[:mentionIdx]
@@ -170,34 +171,36 @@ func (s *CommunicationSession) processText(agent *model.Agent, text string) stri
 			mention = " " + mention + " "
 
 			commonText = util.TrimLength(mentionBefore, remainLength, *s.talkSetting.MaxLength.CountInWord, *s.talkSetting.MaxLength.CountSpaces)
-			cost := util.CountLength(mentionBefore, *s.talkSetting.MaxLength.CountInWord, *s.talkSetting.MaxLength.CountSpaces) - baseLength
+			// コストは切り詰め後の本文から計算する。切り詰め前で計算すると
+			// 残り文字数が負になり、後続のTrimLengthがpanicする。
+			cost := util.CountLength(commonText, *s.talkSetting.MaxLength.CountInWord, *s.talkSetting.MaxLength.CountSpaces) - baseLength
 			if cost > 0 {
-				if _, exists := s.remainLengthMap[*agent]; exists {
-					s.remainLengthMap[*agent] -= cost
+				if _, exists := s.remainLengthMap[agent]; exists {
+					s.remainLengthMap[agent] -= cost
 				}
 			}
 
 			remainLength = *s.talkSetting.MaxLength.MentionLength
-			if value, exists := s.remainLengthMap[*agent]; exists {
+			if value, exists := s.remainLengthMap[agent]; exists {
 				remainLength += value
 			}
 			mentionText = util.TrimLength(mentionAfter, remainLength, *s.talkSetting.MaxLength.CountInWord, *s.talkSetting.MaxLength.CountSpaces)
 			mentionCost := util.CountLength(mentionText, *s.talkSetting.MaxLength.CountInWord, *s.talkSetting.MaxLength.CountSpaces) - *s.talkSetting.MaxLength.MentionLength
 			if mentionCost > 0 {
-				if _, exists := s.remainLengthMap[*agent]; exists {
-					s.remainLengthMap[*agent] -= mentionCost
+				if _, exists := s.remainLengthMap[agent]; exists {
+					s.remainLengthMap[agent] -= mentionCost
 				}
 			}
 		} else {
 			remainLength := baseLength
-			if value, exists := s.remainLengthMap[*agent]; exists {
+			if value, exists := s.remainLengthMap[agent]; exists {
 				remainLength += value
 			}
 			commonText = util.TrimLength(text, remainLength, *s.talkSetting.MaxLength.CountInWord, *s.talkSetting.MaxLength.CountSpaces)
-			cost := util.CountLength(text, *s.talkSetting.MaxLength.CountInWord, *s.talkSetting.MaxLength.CountSpaces) - baseLength
+			cost := util.CountLength(commonText, *s.talkSetting.MaxLength.CountInWord, *s.talkSetting.MaxLength.CountSpaces) - baseLength
 			if cost > 0 {
-				if _, exists := s.remainLengthMap[*agent]; exists {
-					s.remainLengthMap[*agent] -= cost
+				if _, exists := s.remainLengthMap[agent]; exists {
+					s.remainLengthMap[agent] -= cost
 				}
 			}
 		}
@@ -230,7 +233,7 @@ func (s *CommunicationSession) processText(agent *model.Agent, text string) stri
 }
 
 func (s *CommunicationSession) buildTalk(agent *model.Agent, text string, turn int, talkTime time.Time) model.Talk {
-	s.remainCountMap[*agent]--
+	s.remainCountMap[agent]--
 
 	text = s.processSkipOver(agent, text)
 

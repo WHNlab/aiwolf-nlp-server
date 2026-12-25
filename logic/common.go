@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/util"
@@ -21,9 +22,29 @@ func (g *Game) findTargetByRequest(agent *model.Agent, request model.Request) (*
 	slog.Info("対象エージェントを受信しました", "id", g.id, "agent", agent.String(), "target", target.String())
 	return target, nil
 }
+
+// Idxのコピーから正規のエージェントを引く。Vote等に入るエージェントは値コピーで、
+// StatusMapのポインタキーとは一致しないため。
+func (g *Game) agentByIdx(idx int) *model.Agent {
+	for _, a := range g.agents {
+		if a.Idx == idx {
+			return a
+		}
+	}
+	return nil
+}
+
 func (g *Game) closeAllAgents() {
 	for _, agent := range g.agents {
-		agent.Close()
+		// 1体のクローズ失敗で残りを閉じ損なわないよう個別にrecoverする
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("エージェントのクローズに失敗しました", "id", g.id, "panic", r)
+				}
+			}()
+			agent.Close()
+		}()
 	}
 }
 
@@ -77,8 +98,8 @@ func (g *Game) buildInfo(agent *model.Agent) model.Info {
 		info.WhisperList = gameStatus.Whispers
 	}
 	info.StatusMap = gameStatus.StatusMap
-	roleMap := make(map[model.Agent]model.Role)
-	roleMap[*agent] = agent.Role
+	roleMap := make(map[*model.Agent]model.Role)
+	roleMap[agent] = agent.Role
 	if agent.Role == model.R_WEREWOLF {
 		for a := range gameStatus.StatusMap {
 			if a.Role == model.R_WEREWOLF {
@@ -88,16 +109,16 @@ func (g *Game) buildInfo(agent *model.Agent) model.Info {
 	}
 	info.RoleMap = roleMap
 	if gameStatus.RemainCountMap != nil {
-		count := (*gameStatus.RemainCountMap)[*agent]
+		count := (*gameStatus.RemainCountMap)[agent]
 		info.RemainCount = &count
 	}
 	if gameStatus.RemainLengthMap != nil {
-		if value, exists := (*gameStatus.RemainLengthMap)[*agent]; exists {
+		if value, exists := (*gameStatus.RemainLengthMap)[agent]; exists {
 			info.RemainLength = &value
 		}
 	}
 	if gameStatus.RemainSkipMap != nil {
-		count := (*gameStatus.RemainSkipMap)[*agent]
+		count := (*gameStatus.RemainSkipMap)[agent]
 		info.RemainSkip = &count
 	}
 	return info
@@ -119,11 +140,13 @@ func (g *Game) requestToAgent(agent *model.Agent, request model.Request) (string
 		packet = model.Packet{Request: &request, Info: &info}
 	case model.R_DAILY_FINISH, model.R_TALK, model.R_WHISPER, model.R_ATTACK:
 		packet = model.Packet{Request: &request, Info: &info}
-		talks, whispers := g.minimize(agent, info.TalkList, info.WhisperList)
+		// パケットに入れない履歴まで既読にすると、その差分が以後届かなくなるため個別に進める。
 		if request == model.R_TALK || request == model.R_DAILY_FINISH {
+			talks := unread(g.lastTalkIdxMap, agent, info.TalkList)
 			packet.TalkHistory = &talks
 		}
 		if request == model.R_WHISPER || request == model.R_ATTACK || (request == model.R_DAILY_FINISH && agent.Role == model.R_WEREWOLF) {
+			whispers := unread(g.lastWhisperIdxMap, agent, info.WhisperList)
 			packet.WhisperHistory = &whispers
 		}
 	case model.R_FINISH:
@@ -148,16 +171,44 @@ func (g *Game) requestToAgent(agent *model.Agent, request model.Request) (string
 }
 
 // parseAgentResponse は拡張応答 {"response": "...", "note": "..."} を受け付ける。
-// 従来のプレーンテキスト応答はそのまま返す。
+// JSONオブジェクトが response か note のキーを1つでも持てば拡張形式とみなし、
+// response が欠落・null・空・文字列以外なら空の応答とする。
+// キー判定は encoding/json と同じ大文字小文字を区別しない一致に倣う。
 func parseAgentResponse(resp string) (text string, note string) {
-	var ext struct {
-		Response string `json:"response"`
-		Note     string `json:"note"`
+	trimmed := strings.TrimSpace(resp)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return resp, ""
 	}
-	if err := json.Unmarshal([]byte(resp), &ext); err == nil && ext.Response != "" {
-		return ext.Response, ext.Note
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(resp), &raw); err != nil {
+		return resp, ""
 	}
-	return resp, ""
+	responseRaw, hasResponse := findJSONKey(raw, "response")
+	noteRaw, hasNote := findJSONKey(raw, "note")
+	if !hasResponse && !hasNote {
+		return resp, ""
+	}
+	// 型の合わないフィールドは無視し、noteが本文へ漏れないようにする
+	if hasResponse {
+		_ = json.Unmarshal(responseRaw, &text)
+	}
+	if hasNote {
+		_ = json.Unmarshal(noteRaw, &note)
+	}
+	return text, note
+}
+
+// findJSONKey は完全一致を優先し、次に大文字小文字を区別しない一致を探す。
+func findJSONKey(raw map[string]json.RawMessage, key string) (json.RawMessage, bool) {
+	if v, ok := raw[key]; ok {
+		return v, true
+	}
+	for k, v := range raw {
+		if strings.EqualFold(k, key) {
+			return v, true
+		}
+	}
+	return nil, false
 }
 
 func (g *Game) resetLastIdxMaps() {
@@ -165,12 +216,12 @@ func (g *Game) resetLastIdxMaps() {
 	g.lastWhisperIdxMap = make(map[*model.Agent]int)
 }
 
-func (g *Game) minimize(agent *model.Agent, talks []model.Talk, whispers []model.Talk) ([]model.Talk, []model.Talk) {
-	lastTalkIdx := g.lastTalkIdxMap[agent]
-	lastWhisperIdx := g.lastWhisperIdxMap[agent]
-	g.lastTalkIdxMap[agent] = len(talks)
-	g.lastWhisperIdxMap[agent] = len(whispers)
-	return talks[lastTalkIdx:], whispers[lastWhisperIdx:]
+// unread は未送信の履歴を切り出し、既読位置を進める。
+// 応答のタイムアウトでも送信自体は済んでおり、書き込みに失敗した相手へは以後送らないため、送信前に進めてよい。
+func unread(lastIdxMap map[*model.Agent]int, agent *model.Agent, talks []model.Talk) []model.Talk {
+	lastIdx := lastIdxMap[agent]
+	lastIdxMap[agent] = len(talks)
+	return talks[lastIdx:]
 }
 
 func (g *Game) getCurrentGameStatus() *model.GameStatus {
@@ -190,7 +241,7 @@ func (g *Game) getAliveWerewolves() []*model.Agent {
 }
 
 func (g *Game) isAlive(agent *model.Agent) bool {
-	return g.getCurrentGameStatus().StatusMap[*agent] == model.S_ALIVE
+	return g.getCurrentGameStatus().StatusMap[agent] == model.S_ALIVE
 }
 
 // gameState は現時点のゲーム状態スナップショットを返す。realtime sink がこれから
@@ -222,16 +273,12 @@ func (g *Game) agentStatuses() []model.AgentStatus {
 		statuses = append(statuses, model.AgentStatus{
 			Idx:          agent.Idx,
 			Role:         agent.Role.Name,
-			Status:       statusMap[*agent].String(),
+			Status:       statusMap[agent].String(),
 			OriginalName: agent.OriginalName,
 			GameName:     agent.GameName,
 		})
 	}
 	return statuses
-}
-
-func (g *Game) GetRoleTeamNamesMap() map[model.Role][]string {
-	return util.GetRoleTeamNamesMap(g.agents)
 }
 
 func (g *Game) AgentViews() []model.AgentView {

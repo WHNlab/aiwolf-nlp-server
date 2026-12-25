@@ -56,10 +56,15 @@ Agents that joined a room may return the following JSON object instead of a raw 
 {"response": "Hello", "note": "I will hold off on claiming Seer on day 1."}
 ```
 
-- `response`: The actual reply to the game (a talk text or a target name). Required.
+- `response`: The actual reply to the game (a talk text or a target name). An empty, missing, or null value is treated as an empty response.
 - `note`: A private memo delivered only to the seat owner (the human on the Web UI). Optional. Invisible to other agents in the game.
 
-If the message is not valid JSON or `response` is empty, the whole message is treated as the response, as before.
+If the message is a JSON object containing at least one `response` or `note` key, it is interpreted as the extended format. Key matching is case-insensitive. Otherwise, the whole message is treated as the response, as before. The `note` never leaks into the game even when `response` has an invalid type.
+
+## Connections Waiting for a Game
+
+- A name whose team name becomes empty after removing trailing digits (such as `123`) is rejected on connection. Connections to room seats are exempt.
+- While waiting for a game to start, the server sends a WebSocket Ping every 30 seconds. A connection that returns no Pong for 75 seconds is considered disconnected. Pong is not required once the game has started.
 
 ## Structure of Requests
 

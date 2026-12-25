@@ -7,26 +7,6 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 )
 
-func teamToIdx(idxTeamMap map[int]string, team string) int {
-	for idx, agent := range idxTeamMap {
-		if agent == team {
-			return idx
-		}
-	}
-	return -1
-}
-
-func TeamNameMatchToIdxMatch(idxTeamMap map[int]string, match map[model.Role][]string) map[model.Role][]int {
-	idxMatch := make(map[model.Role][]int)
-	for role, teams := range match {
-		idxMatch[role] = make([]int, len(teams))
-		for i, team := range teams {
-			idxMatch[role][i] = teamToIdx(idxTeamMap, team)
-		}
-	}
-	return idxMatch
-}
-
 func IdxMatchToTeamNameMatch(idxTeamMap map[int]string, match map[model.Role][]int) map[model.Role][]string {
 	teamMatch := make(map[model.Role][]string)
 	for role, idxs := range match {

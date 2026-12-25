@@ -3,6 +3,7 @@ package logic
 import (
 	"context"
 	"log/slog"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,8 @@ import (
 type TalkSubmission struct {
 	Agent *model.Agent
 	Text  string
+	Note  string
+	Err   error
 	Time  time.Time
 }
 
@@ -26,35 +29,63 @@ func (s *CommunicationSession) runFreeform() {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
-	for _, agent := range s.agents {
+	listenErrs := make([]error, len(s.agents))
+	for i, agent := range s.agents {
 		wg.Add(1)
 		go func(a *model.Agent) {
 			defer wg.Done()
-			s.listenForTalks(ctx, a, talkChannel)
+			// recoverはゴルーチンを跨がないため、ここでpanicを閉じ込める。
+			// リスナーが死んでもctxのタイムアウトで消費側は必ず抜けられる。
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("発言リスナーでpanicが発生しました", "id", s.game.id, "agent", a.String(), "panic", r, "stack", string(debug.Stack()))
+				}
+			}()
+			listenErrs[i] = s.listenForTalks(ctx, a, talkChannel)
 		}(agent)
 	}
 
-	turnMap := make(map[model.Agent]int)
+	// エージェントの可変フィールドでキーがずれないようポインタをキーにする
+	turnMap := make(map[*model.Agent]int)
 	for _, agent := range s.agents {
-		turnMap[*agent] = 0
+		turnMap[agent] = 0
 	}
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		// 消費側がpanicしてもwg.Waitをハングさせないよう閉じ込め、
+		// リスナーが停止するようctxをキャンセルしてフェーズを畳む。
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("発言の消費処理でpanicが発生したため、フェーズを中断します", "id", s.game.id, "panic", r, "stack", string(debug.Stack()))
+				cancel()
+			}
+		}()
 		for {
 			select {
 			case submission := <-talkChannel:
 				mu.Lock()
-				if s.validateSubmission(submission) {
-					turn := turnMap[*submission.Agent]
-					turnMap[*submission.Agent]++
+				// 接続エラーはリスナー側ではなくここで立てる。
+				// リスナーと並行して動く送信処理との間でHasErrorの競合を防ぐため。
+				if submission.Err != nil {
+					submission.Agent.HasError = true
+				} else {
+					// 発言が拒否されても所有者へのnoteは必ず届ける
+					if submission.Note != "" {
+						s.game.obs.OnOwnerMessage(s.game.id, s.game.currentDay, submission.Agent.View(), submission.Note)
+					}
+					// 空の応答は発言として扱わず、残り回数も消費しない
+					if submission.Text != "" && s.validateSubmission(submission) {
+						turn := turnMap[submission.Agent]
+						turnMap[submission.Agent]++
 
-					talk := s.buildTalk(submission.Agent, submission.Text, turn, submission.Time)
-					s.appendTalk(talk)
-					s.sendTalk(talk)
-					s.logTalk(talk)
-					s.game.obs.OnFreeformTalk(s.game.id, submission.Agent.View(), s.request, talk.View())
+						talk := s.buildTalk(submission.Agent, submission.Text, turn, submission.Time)
+						s.appendTalk(talk)
+						s.sendTalk(talk)
+						s.logTalk(talk)
+						s.game.obs.OnFreeformTalk(s.game.id, submission.Agent.View(), s.request, talk.View())
+					}
 				}
 				if s.allAgentsDone() {
 					slog.Info("全エージェントの発言が終了したため、早期終了します", "id", s.game.id)
@@ -71,6 +102,12 @@ func (s *CommunicationSession) runFreeform() {
 	}()
 
 	wg.Wait()
+	// フェーズ終了と重なった接続エラーは消費側へ届かないことがあるため、ここで取りこぼしを拾う。
+	for i, err := range listenErrs {
+		if err != nil {
+			s.agents[i].HasError = true
+		}
+	}
 	slog.Info("グループチャット方式の通信を終了します", "id", s.game.id, "totalTalks", s.idx)
 
 	// フェーズ終了後、チャネルに残った未処理メッセージを破棄
@@ -143,24 +180,34 @@ func (s *CommunicationSession) validateSubmission(submission *TalkSubmission) bo
 	return true
 }
 
-func (s *CommunicationSession) listenForTalks(ctx context.Context, agent *model.Agent, talkChannel chan<- *TalkSubmission) {
+func (s *CommunicationSession) listenForTalks(ctx context.Context, agent *model.Agent, talkChannel chan<- *TalkSubmission) error {
 	for {
 		select {
 		case msg := <-agent.ReadChannel():
 			if msg.Err != nil {
 				slog.Warn("エージェントの接続でエラーが発生したためリスンを終了します", "id", s.game.id, "agent", agent.String(), "error", msg.Err)
-				agent.HasError = true
-				return
+				submission := &TalkSubmission{Agent: agent, Err: msg.Err, Time: time.Now()}
+				select {
+				case talkChannel <- submission:
+				case <-ctx.Done():
+				}
+				return msg.Err
 			}
 
-			text := strings.TrimSpace(string(msg.Data))
-			if text == "" {
+			raw := strings.TrimSpace(string(msg.Data))
+			if raw == "" {
 				continue
 			}
+
+			// ターンベースと同じ解析で {"response","note"} 形式を分離する。
+			// noteを本文へ混入させないため、ここで必ずパースを通す。
+			text, note := parseAgentResponse(raw)
+			text = strings.TrimSpace(text)
 
 			submission := &TalkSubmission{
 				Agent: agent,
 				Text:  text,
+				Note:  note,
 				Time:  time.Now(),
 			}
 
@@ -168,16 +215,17 @@ func (s *CommunicationSession) listenForTalks(ctx context.Context, agent *model.
 			case talkChannel <- submission:
 				slog.Info("トークを受信しました", "id", s.game.id, "agent", agent.String(), "text", text)
 			case <-ctx.Done():
-				return
+				return nil
 			}
 
+			// response内のOverも素のOverと同じくリスナーを終了させる
 			if text == model.T_OVER {
 				slog.Info("エージェントがOverを送信しました", "id", s.game.id, "agent", agent.String())
-				return
+				return nil
 			}
 
 		case <-ctx.Done():
-			return
+			return nil
 		}
 	}
 }

@@ -3,6 +3,7 @@ package logic
 import (
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync/atomic"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
@@ -81,18 +82,42 @@ func NewGameWithRole(config *model.Config, settings *model.Setting, roleMapConns
 	}
 }
 
-func (g *Game) Start() model.Team {
+func (g *Game) Start() (winSide model.Team) {
+	// panicをこのゲーム内に閉じ込める。エージェントを閉じてOnGameEndまで通知し、
+	// 呼び出し元のマッチ処理とsinkの後始末が止まらないようにする。
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("ゲーム進行中にpanicが発生したため、ゲームを異常終了します",
+				"id", g.id, "panic", r, "stack", string(debug.Stack()))
+			g.closeAllAgents()
+			func() {
+				defer func() {
+					if r2 := recover(); r2 != nil {
+						slog.Error("ゲーム終了処理中にpanicが発生しました", "id", g.id, "panic", r2)
+					}
+				}()
+				g.obs.OnGameEnd(g.id, model.T_NONE, g.gameState())
+			}()
+			g.isFinished.Store(true)
+			winSide = model.T_NONE
+		}
+	}()
+
 	slog.Info("ゲームを開始します", "id", g.id)
 	g.obs.OnGameStart(g.id, model.ViewsOf(g.agents), g.gameState())
 	g.obs.OnPublicPhase(g.id, model.PublicPhaseDayDiscussion, g.currentDay)
 	g.requestToEveryone(model.R_INITIALIZE)
 	for {
-		g.progressDay()
-		g.progressNight()
+		// 昼で決着がついた場合は夜を丸ごと実行しない。
+		// その日の追放結果をFINISHパケットに載せるため、日付進行自体は行う。
+		finished := g.progressDay() || g.progressNight()
 		gameStatus := g.getCurrentGameStatus().NextDay()
 		g.gameStatuses[g.currentDay+1] = &gameStatus
 		g.currentDay++
 		slog.Info("日付が進みました", "id", g.id, "day", g.currentDay)
+		if finished {
+			break
+		}
 		if g.ruleset.MaxDay() >= 0 && g.currentDay >= g.ruleset.MaxDay()+1 {
 			slog.Info("最大日数に達したため、ゲームを終了します", "id", g.id, "day", g.currentDay)
 			break
@@ -126,7 +151,8 @@ func (g *Game) shouldFinish() bool {
 	return false
 }
 
-func (g *Game) progressDay() {
+// progressDay は昼セクションを実行し、ゲーム終了判定が出たらtrueを返す。
+func (g *Game) progressDay() bool {
 	slog.Info("昼セクションを開始します", "id", g.id, "day", g.currentDay)
 	g.isDaytime = true
 	g.obs.OnPublicPhase(g.id, model.PublicPhaseDayDiscussion, g.currentDay)
@@ -145,14 +171,16 @@ func (g *Game) progressDay() {
 		slog.Info("昼セクションのフェーズを開始します", "id", g.id, "day", g.currentDay, "phase", phase.Name)
 		g.executePhase(phase.Actions)
 		if g.shouldFinish() {
-			return
+			return true
 		}
 	}
 
 	slog.Info("昼セクションを終了します", "id", g.id, "day", g.currentDay)
+	return false
 }
 
-func (g *Game) progressNight() {
+// progressNight は夜セクションを実行し、ゲーム終了判定が出たらtrueを返す。
+func (g *Game) progressNight() bool {
 	slog.Info("夜セクションを開始します", "id", g.id, "day", g.currentDay)
 	g.isDaytime = false
 	g.obs.OnPublicPhase(g.id, model.PublicPhaseNight, g.currentDay)
@@ -170,11 +198,12 @@ func (g *Game) progressNight() {
 		slog.Info("夜セクションのフェーズを実行します", "id", g.id, "day", g.currentDay, "phase", phase.Name)
 		g.executePhase(phase.Actions)
 		if g.shouldFinish() {
-			return
+			return true
 		}
 	}
 
 	slog.Info("夜セクションを終了します", "id", g.id, "day", g.currentDay)
+	return false
 }
 
 func (g *Game) nextPublicTurnID() string {

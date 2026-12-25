@@ -56,16 +56,18 @@ func (m *GameManager) TryStartGame(conn model.Connection) {
 	m.waitingRoom.AddConnection(conn.TeamName, conn)
 
 	var game *logic.Game
+	var matchID string
 	if m.matchOptimizer != nil {
 		for _, team := range m.waitingRoom.Teams() {
 			m.matchOptimizer.UpdateTeam(team)
 		}
-		matches := m.matchOptimizer.GetMatches()
-		roleMapConns, err := m.waitingRoom.GetConnectionsWithMatchOptimizer(matches)
+		// 候補の選択・接続の取り出し・進行中化を1操作で行い、対戦の二重取り出しを防ぐ
+		id, roleMapConns, err := m.matchOptimizer.ReserveMatch(m.waitingRoom)
 		if err != nil {
 			slog.Error("待機部屋からの接続の取得に失敗しました", "error", err)
 			return
 		}
+		matchID = id
 		game = logic.NewGameWithRole(&m.config, m.gameSetting, roleMapConns)
 	} else {
 		connections, err := m.waitingRoom.GetConnections()
@@ -86,10 +88,11 @@ func (m *GameManager) TryStartGame(conn model.Connection) {
 	go func() {
 		winSide := game.Start()
 		if m.matchOptimizer != nil {
+			// 役職構成が同じ別マッチと区別するため、予約したIDで結果を報告する
 			if winSide != model.T_NONE {
-				m.matchOptimizer.SetMatchEnd(game.GetRoleTeamNamesMap())
+				m.matchOptimizer.SetMatchEndByID(matchID)
 			} else {
-				m.matchOptimizer.SetMatchWeight(game.GetRoleTeamNamesMap(), 0)
+				m.matchOptimizer.SetMatchFailureByID(matchID)
 			}
 		}
 		// 終了したゲームを登録簿から取り除く。これがないとプロセス終了まで残り続ける。

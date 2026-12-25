@@ -36,7 +36,7 @@ func (s *CommunicationSession) runTurnBased() {
 			if turnID != "" {
 				s.game.obs.OnPublicTurnEnd(s.game.id, turnID)
 			}
-			slog.Info("発言を受信しました", "id", s.game.id, "agent", agent.String(), "text", talk.Text, "count", s.remainCountMap[*agent], "length", s.remainLengthMap[*agent], "skip", s.remainSkipMap[*agent])
+			slog.Info("発言を受信しました", "id", s.game.id, "agent", agent.String(), "text", talk.Text, "count", s.remainCountMap[agent], "length", s.remainLengthMap[agent], "skip", s.remainSkipMap[agent])
 		}
 		if !cnt {
 			break
