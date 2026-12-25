@@ -78,7 +78,8 @@ func (s *CommunicationSession) cleanup() {
 
 func (s *CommunicationSession) allAgentsDone() bool {
 	for _, agent := range s.agents {
-		if !agent.HasError && s.remainCountMap[agent] > 0 {
+		// 発言回数だけでなく文字数枯渇も発言不可とみなすため canAgentTalk で判定する
+		if !agent.HasError && s.canAgentTalk(agent) {
 			return false
 		}
 	}
@@ -145,17 +146,15 @@ func (s *CommunicationSession) processText(agent *model.Agent, text string) stri
 		mentionIdx := -1
 		if s.talkSetting.MaxLength.MentionLength != nil {
 			for _, a := range s.game.agents {
-				if a != agent {
-					if strings.Contains(text, "@"+a.String()) {
-						if mentionIdx == -1 {
-							mention = "@" + a.String()
-							mentionIdx = strings.Index(text, mention)
-						}
-						if strings.Index(text, "@"+a.String()) < mentionIdx {
-							mention = "@" + a.String()
-							mentionIdx = strings.Index(text, mention)
-						}
-					}
+				if a == agent {
+					continue
+				}
+				candidate := "@" + a.String()
+				idx := strings.Index(text, candidate)
+				// 同じ位置に短い名前も一致しうるため、最も手前かつ最長の一致を選ぶ
+				if idx != -1 && (mentionIdx == -1 || idx < mentionIdx || (idx == mentionIdx && len(candidate) > len(mention))) {
+					mention = candidate
+					mentionIdx = idx
 				}
 			}
 		}
@@ -238,11 +237,13 @@ func (s *CommunicationSession) buildTalk(agent *model.Agent, text string, turn i
 		s.remainCountMap[agent]--
 	}
 
-	text = s.processSkipOver(agent, text)
-
+	// 文字数処理を先に行い、空になってOverへ置換された場合も
+	// 残り発言回数が0になるようprocessSkipOverは後に適用する
 	if text != model.T_OVER && text != model.T_SKIP && text != model.T_FORCE_SKIP {
 		text = s.processText(agent, text)
 	}
+
+	text = s.processSkipOver(agent, text)
 
 	talk := model.Talk{
 		Idx:   s.idx,

@@ -203,6 +203,33 @@ func TestInGameConnectionWithoutPongIsKept(t *testing.T) {
 	closeAndWait(t, conn, client)
 }
 
+// issue#79: プロフィール説明文の項目順が生成のたびに変わらないこと。
+func TestNewAgentWithProfileDeterministicEncodingOrder(t *testing.T) {
+	conn, client := newTestConnection(t, "team1", false)
+	profile := Profile{
+		Name: "bot1",
+		Arguments: map[string]string{
+			"key1": "v1", "key2": "v2", "key3": "v3", "key4": "v4",
+			"key5": "v5", "key6": "v6", "key7": "v7", "key8": "v8",
+		},
+	}
+	encoding := map[string]string{
+		"key1": "A", "key2": "B", "key3": "C", "key4": "D",
+		"key5": "E", "key6": "F", "key7": "G", "key8": "H",
+	}
+	want := "A: v1\nB: v2\nC: v3\nD: v4\nE: v5\nF: v6\nG: v7\nH: v8"
+	for i := range 30 {
+		a := NewAgentWithProfile(i+1, R_VILLAGER, *conn, profile, encoding)
+		if a.ProfileDescription == nil {
+			t.Fatal("説明文が生成されていません")
+		}
+		if *a.ProfileDescription != want {
+			t.Fatalf("キーのソート順で組み立てられる必要があります: %q", *a.ProfileDescription)
+		}
+	}
+	closeAndWait(t, conn, client)
+}
+
 // issue#28: 末尾の数字だけのNAMEはチーム名が空になり拒否される。
 func TestEmptyTeamNameRejected(t *testing.T) {
 	client, server := dialWSPair(t)

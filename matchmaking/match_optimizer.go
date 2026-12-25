@@ -109,6 +109,10 @@ func (mo *MatchOptimizer) UnmarshalJSON(data []byte) error {
 }
 
 func NewMatchOptimizer(config model.Config) (*MatchOptimizer, error) {
+	if err := validateMatchingConfig(config); err != nil {
+		slog.Error("マッチング設定の検証に失敗しました", "error", err)
+		return nil, err
+	}
 	st := store.NewFileMatchOptimizerStore(config.Matching.OutputPath)
 	data, err := st.Load()
 	if err != nil {
@@ -134,6 +138,13 @@ func NewMatchOptimizer(config model.Config) (*MatchOptimizer, error) {
 	mo.store = st
 	if err := mo.validateConfig(config); err != nil {
 		// 呼び出し元は原因を含まないエラーに置き換えるため、差分はここで出力する
+		slog.Error("マッチオプティマイザの検証に失敗しました", "error", err)
+		return nil, err
+	}
+	// 対戦が1件もない履歴は、無限ループでない限り読み込んでも永遠にマッチしないため拒否する。
+	// 縮約で予定が減った履歴も正当なので、件数がgame_countと一致するかは見ない。
+	if len(mo.ScheduledMatches)+len(mo.EndedMatches) == 0 && !mo.InfiniteLoop {
+		err := errors.New("保存済みの対戦表に対戦がありません。matching.output_path を変更するか、既存の履歴ファイルを移動してください")
 		slog.Error("マッチオプティマイザの検証に失敗しました", "error", err)
 		return nil, err
 	}
@@ -180,8 +191,32 @@ func (mo *MatchOptimizer) validateConfig(config model.Config) error {
 	return nil
 }
 
+// validateMatchingConfig は対戦表を生成できる設定かを検証する。
+// game_count が0以下だと空の対戦表しか作れず、team_count が役職数の
+// 合計を下回ると全役職を割り当てられないため、生成前に拒否する。
+func validateMatchingConfig(config model.Config) error {
+	roles, err := model.RolesFromConfig(config)
+	if err != nil {
+		return err
+	}
+	if config.Matching.GameCount <= 0 {
+		return fmt.Errorf("matching.game_count は1以上である必要があります: %d", config.Matching.GameCount)
+	}
+	roleSum := 0
+	for _, n := range roles {
+		roleSum += n
+	}
+	if config.Matching.TeamCount < roleSum {
+		return fmt.Errorf("matching.team_count が役職数の合計を下回っています: team_count=%d 役職数=%d", config.Matching.TeamCount, roleSum)
+	}
+	return nil
+}
+
 func NewMatchOptimizerFromConfig(config model.Config) (*MatchOptimizer, error) {
 	slog.Info("マッチオプティマイザを作成します")
+	if err := validateMatchingConfig(config); err != nil {
+		return nil, err
+	}
 	roles, err := model.RolesFromConfig(config)
 	if err != nil {
 		return nil, err
@@ -215,7 +250,9 @@ func (mo *MatchOptimizer) ReserveMatch(wr *WaitingRoom) (string, map[model.Role]
 
 	if !mo.hasPositiveScheduledMatch() && mo.InfiniteLoop {
 		slog.Info("重みのあるスケジュール済みマッチがないため、新たに追加します")
-		mo.appendLocked()
+		if err := mo.appendLocked(); err != nil {
+			slog.Error("スケジュール済みマッチの追加に失敗しました", "error", err)
+		}
 	}
 
 	for i := range mo.ScheduledMatches {
@@ -311,6 +348,10 @@ func (mo *MatchOptimizer) appendLocked() error {
 
 	for attempt := range maxAttempts {
 		matches, deviation := util.GenerateMatches(mo.GameCount, mo.TeamCount, roles, theoretical)
+		// 生成件数がgame_countに満たない解は要件を満たさないため比較対象から外す
+		if len(matches) != mo.GameCount {
+			continue
+		}
 		if bestMatches == nil || deviation < bestDeviation {
 			slog.Info("より良い解が見つかりました", "deviation", deviation, "attempt", attempt)
 			bestMatches = matches

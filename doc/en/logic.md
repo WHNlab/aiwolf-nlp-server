@@ -170,7 +170,8 @@ During the whisper phase, the limit `setting.whisper.max_count` is used.\
 During the talk phase, the limit `setting.talk.max_count` is used.
 
 If there is a limit on `max_length.base_length`, that value is used; otherwise, 0 is used as `base_length`.\
-The remaining characters initialized by `max_length.per_agent` are referred to as `remain_length`.
+The remaining characters initialized with `max_length.per_agent` at the start of the phase are referred to as `remain_length`.\
+The remaining speech count and remaining skip count are also initialized at the start of the phase with `max_count.per_agent` and `max_skip` respectively.
 
 A random permutation of surviving werewolf agents (or surviving agents in the talk phase) is created.
 
@@ -183,11 +184,11 @@ If the agent's `remain_length` is 0 or less, skip. (Except when `remain_length` 
 Send a `WHISPER` request to the agent.\
 Receive the response from the agent.\
 If an error occurs, replace the speech with a skip (without consuming the remaining skip count).\
-The remaining skip count is initialized with `max_skip` and is decremented by 1 for each skipped speech.\
+If the speech is neither over, skipped, nor forced-skip, perform the process for [speech length limits](#speech-length-limits).\
+The remaining skip count is initialized with `max_skip` at the start of the phase and is decremented by 1 for each skipped speech.\
 If a skip is specified while the remaining skip count is 0, replace the speech with an over-speech.\
 If the speech is neither over nor skipped, reset the remaining skip count to `max_skip`.\
-Perform the process for [speech length limits](#speech-length-limits).\
-If the speech is over, set the remaining count to 0.
+If the speech is over, set the remaining count for that phase to 0.
 
 If all agents' speeches are over, end the talk phase.
 

@@ -68,8 +68,8 @@ Use the room APIs on the web side (`GET /api/v1/rooms/...`) to watch games.
 
 #### max_count (Max Speaking Count Settings)
 
-- `per_agent`: The maximum number of times a single agent can speak per day.
-- `per_day`: The maximum total number of speeches for all agents per day.
+- `per_agent`: The maximum number of times a single agent can speak per talk/whisper phase.
+- `per_day`: The maximum number of rounds in which every agent is asked to speak in turn within one phase. (Used only in turn-based mode; not used in group chat mode.)
 
 #### max_length (Speech Length Limit Settings)
 
@@ -77,10 +77,10 @@ Use the room APIs on the web side (`GET /api/v1/rooms/...`) to watch games.
 - `count_spaces`: Whether to include spaces when counting characters.
 - `per_talk`: The maximum number of characters per speech. If there is no limit, set it to `-1`.
 - `mention_length`: Additional characters when including mentions in a speech.
-- `per_agent`: The maximum number of characters a single agent can speak in a day. If there is no limit, set it to `-1`.
-- `base_length`: The minimum number of characters not included in the daily character limit for a single agent. If there is no limit, set it to `-1`.
+- `per_agent`: The maximum number of characters a single agent can speak per talk/whisper phase. If there is no limit, set it to `-1`.
+- `base_length`: The minimum number of characters not included in the per-phase character limit for a single agent. If there is no limit, set it to `-1`.
 
-- `max_skip`: The maximum number of skips a single agent can have per day.
+- `max_skip`: The maximum number of skips a single agent can have per talk/whisper phase.
 
 ### whisper (Whisper Phase Settings)
 
@@ -129,7 +129,9 @@ The total number of roles should match the sum of all the keys.
 - `is_optimize`: Whether to enable optimized matching when `self_match` is `false`.
   Generally, it should be set to `false`.
 - `team_count`: The number of participating teams. (Only applies when `is_optimize` is `true`).
+  The server refuses to start if this is smaller than the total number of roles.
 - `game_count`: The total number of games. (Only applies when `is_optimize` is `true`).
+  Must be at least 1; otherwise the server refuses to start.
 - `output_path`: The output file path for the match history. (Only applies when `is_optimize` is `true`).
   The server refuses to start if `team_count`, `game_count`, `infinite_loop`, or the role composition in the existing history differs from the current settings. Use a separate path for each configuration.
 - `infinite_loop`: Whether to add more games after all combinations of matching have been completed. (Only applies when `is_optimize` is `true`).

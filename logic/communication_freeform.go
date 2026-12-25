@@ -62,6 +62,13 @@ func (s *CommunicationSession) runFreeform() {
 			}
 		}()
 		for {
+			// per_agent:0 や開始前の全員エラーでは最初の受信が来ないため、
+			// 待ちに入る前にも全員終了を評価する
+			if s.allAgentsDone() {
+				slog.Info("全エージェントの発言が終了したため、早期終了します", "id", s.game.id)
+				cancel()
+				return
+			}
 			select {
 			case submission := <-talkChannel:
 				if submission.Disconnected {
@@ -85,11 +92,6 @@ func (s *CommunicationSession) runFreeform() {
 					}
 				}
 			case <-ctx.Done():
-				return
-			}
-			if s.allAgentsDone() {
-				slog.Info("全エージェントの発言が終了したため、早期終了します", "id", s.game.id)
-				cancel()
 				return
 			}
 		}

@@ -257,26 +257,26 @@ Webルーム（`room_id` 付き）では、NAME応答をチーム名兼Bot名と
 - max_day (int | None): ゲーム内の最大日数. 制限がない場合は None.
 - role_num_map (dict[[Role](#role), int]): 各役職の人数を示すマップ.
 - vote_visibility (bool): 投票の結果を公開するか.
-- talk.max_count.per_agent (int): 1日あたりの1エージェントの最大発言回数.
-- talk.max_count.per_day (int): 1日あたりの全体の発言回数.
+- talk.max_count.per_agent (int): 1回のトークフェーズあたりの1エージェントの最大発言回数.
+- talk.max_count.per_day (int): 1フェーズで全員に順番に発言を求める周回数の上限. (ターンベース方式のみ使用)
 - talk.max_length.count_in_word (bool | None): 単語数でカウントするか. 設定されない場合は None.
 - talk.max_length.count_spaces (bool | None): 文字数カウントの際に空白を含めてカウントするか. 設定されない場合は None.
 - talk.max_length.per_talk (int | None): 1回のトークあたりの最大文字数. 制限がない場合は None.
 - talk.max_length.mention_length (int | None): 1回のトークあたりのメンションを含む場合の追加文字数. per_talk の制限がない場合は None.
-- talk.max_length.per_agent (int | None): 1日あたりの1エージェントの最大文字数. 制限がない場合は None.
-- talk.max_length.base_length (int | None): 1日あたりの1エージェントの最大文字数に含まない最低文字数. 制限がない場合は None.
+- talk.max_length.per_agent (int | None): 1回のトークフェーズあたりの1エージェントの最大文字数. 制限がない場合は None.
+- talk.max_length.base_length (int | None): 1回のトークフェーズあたりの1エージェントの最大文字数に含まない最低文字数. 制限がない場合は None.
 - talk.duration (int | None): グループチャット方式のフェーズ全体の制限時間 (ミリ秒). 設定されていない場合は None.
-- talk.max_skip (int): 1日あたりの1エージェントの最大スキップ回数.
-- whisper.max_count.per_agent (int): 1日あたりの1エージェントの最大囁き回数.
-- whisper.max_count.per_day (int): 1日あたりの全体の囁き回数.
+- talk.max_skip (int): 1回のトークフェーズあたりの1エージェントの最大スキップ回数.
+- whisper.max_count.per_agent (int): 1回の囁きフェーズあたりの1エージェントの最大囁き回数.
+- whisper.max_count.per_day (int): 1フェーズで全員に順番に囁きを求める周回数の上限. (ターンベース方式のみ使用)
 - whisper.max_length.count_in_word (bool | None): 単語数でカウントするか. 設定されない場合は None.
 - whisper.max_length.count_spaces (bool | None): 文字数カウントの際に空白を含めてカウントするか. 設定されない場合は None.
 - whisper.max_length.per_talk (int | None): 1回のトークあたりの最大文字数. 制限がない場合は None.
 - whisper.max_length.mention_length (int | None): 1回のトークあたりのメンションを含む場合の追加文字数. per_talk の制限がない場合は None.
-- whisper.max_length.per_agent (int | None): 1日あたりの1エージェントの最大文字数. 制限がない場合は None.
-- whisper.max_length.base_length (int | None): 1日あたりの1エージェントの最大文字数に含まない最低文字数. 制限がない場合は None.
+- whisper.max_length.per_agent (int | None): 1回の囁きフェーズあたりの1エージェントの最大文字数. 制限がない場合は None.
+- whisper.max_length.base_length (int | None): 1回の囁きフェーズあたりの1エージェントの最大文字数に含まない最低文字数. 制限がない場合は None.
 - whisper.duration (int | None): グループチャット方式のフェーズ全体の制限時間 (ミリ秒). 設定されていない場合は None.
-- whisper.max_skip (int): 1日あたりの1エージェントの最大スキップ回数.
+- whisper.max_skip (int): 1回の囁きフェーズあたりの1エージェントの最大スキップ回数.
 - vote.max_count (int): 1位タイの場合の最大再投票回数.
 - vote.allow_self_vote (bool): 自己投票を許可するか.
 - attack_vote.max_count (int): 1位タイの場合の最大襲撃再投票回数.
