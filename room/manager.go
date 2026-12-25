@@ -1010,7 +1010,7 @@ func (m *Manager) History(r *Room, sess *Session, cursor int) ([]*Event, int) {
 			continue
 		}
 		if r.canSee(e, sess) {
-			out = append(out, e)
+			out = append(out, r.viewOf(e, sess))
 		}
 	}
 	return out, r.seq
@@ -1067,7 +1067,7 @@ func (m *Manager) broadcastEventLocked(r *Room, e *Event) {
 		if !r.canSee(e, s.session) {
 			continue
 		}
-		payload, _ := json.Marshal(map[string]any{"type": "event", "event": e, "seq": r.seq})
+		payload, _ := json.Marshal(map[string]any{"type": "event", "event": r.viewOf(e, s.session), "seq": r.seq})
 		select {
 		case s.ch <- payload:
 		default:

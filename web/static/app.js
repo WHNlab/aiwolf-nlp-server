@@ -1,6 +1,8 @@
 import { stageHtml } from './tabletop.js?v=__ASSET_VERSION__';
 import { HistoryDrawer } from './history.js?v=__ASSET_VERSION__';
-import { REPLAYABLE_STATUS, isHiddenControlEvent, visibleTimeline, projectRoom, phaseAt, bannerText, replayDelayFor, carryPosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
+import { REPLAYABLE_STATUS, isHiddenControlEvent, visibleTimeline, projectRoom, phaseAt, bannerText, replayDelayFor, resumePosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
+import { createFeed, CONNECTION_LABEL } from './feed.js?v=__ASSET_VERSION__';
+import { selectedAgentCount, showPresets } from './home.js?v=__ASSET_VERSION__';
 
 // AI人狼バトル！ SPA — ルーム作成・待機・観戦・自分のAI視点
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -50,7 +52,7 @@ async function api(path, opts = {}) {
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -100,18 +102,10 @@ async function renderHome(revision) {
   viewBadge.hidden = true;
   connBadge.hidden = true;
   document.body.dataset.page = 'home';
-  let presets = [];
-  try {
-    const d = await api('/api/v1/room-presets');
-    presets = d.presets || [];
-  } catch (e) { presets = []; }
+  const fetchPresets = () => api('/api/v1/room-presets').then(d => d.presets || [], () => []);
+  let presets = await fetchPresets();
   try { rentalCaps = await api('/api/v1/rental-capabilities'); } catch (_) { /* 既定値のまま */ }
   if (revision !== routeRevision) return;
-  const cards = presets.map(p => `
-    <label class="radio-card">
-      <input type="radio" name="agent_count" value="${p.agent_count}" ${p.agent_count === 5 ? 'checked' : ''}>
-      <span class="card-inner">${p.agent_count}人<small>${p.mode === 'freeform' ? 'グループチャット' : 'ターン制'}</small></span>
-    </label>`).join('');
   app.innerHTML = `
     <section class="hero">
       <h1 class="hero-logo"><img src="/static/images/ai-jinro-battle-logo.png" alt="AI人狼バトル！" width="560" height="224" fetchpriority="high"></h1>
@@ -139,7 +133,8 @@ async function renderHome(revision) {
             <input type="text" name="room_name" maxlength="48" placeholder="例: 金曜の5人村">
           </label>
           <div class="field"><span class="field-label">参加AI数</span>
-            <div class="radio-cards">${cards || '<p class="field-hint">プリセットを読み込めませんでした</p>'}</div>
+            <div class="radio-cards" id="preset-cards"></div>
+            <button type="button" class="btn btn--small" id="retry-presets" hidden>再読み込み</button>
           </div>
           <div class="field"><span class="field-label">参加方法</span>
             <div class="radio-cards">
@@ -194,6 +189,54 @@ async function renderHome(revision) {
       </div>
     </section>
     </div>`;
+  // 後続の処理が失敗してもブラウザ標準のGET送信が起きないよう、送信ハンドラを最初に登録する。
+  const createForm = $('#create-form');
+  const skillLimit = rentalCaps.max_skill_length || 200;
+  const rentalList = $('#rental-agent-list');
+  const maxRentalAgents = Math.min(5, Number(rentalCaps.available_slots) || 1);
+  $('#create-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const err = $('#create-error');
+    err.hidden = true;
+    const rentalAgents = [...rentalList.children].map(card => ({ name: card.querySelector('[data-rental-name]').value, skill: card.querySelector('[data-rental-skill]').value }));
+    if (f.mode.value === 'rental' && rentalAgents.some(agent => [...agent.skill].length > skillLimit)) {
+      err.textContent = 'カスタムSKILLは' + skillLimit + '文字以内で入力してください';
+      err.hidden = false;
+      return;
+    }
+    if (f.mode.value === 'rental' && rentalAgents.some(agent => rentalNameLength(agent.name) > rentalNameLimit)) {
+      err.textContent = 'Bot名（チーム名）は6文字以内で入力してください';
+      err.hidden = false;
+      return;
+    }
+    const btn = f.querySelector('button[type=submit]');
+    btn.disabled = true; btn.textContent = '作成中…';
+    try {
+      const isRental = f.mode.value === 'rental';
+      const data = await api('/api/v1/rooms', {
+        method: 'POST',
+        body: JSON.stringify({
+          room_name: f.room_name.value,
+          user_name: f.user_name.value,
+          agent_count: selectedAgentCount(f),
+          mode: isRental ? 'participate' : f.mode.value,
+          agent_source: isRental ? 'rental' : 'external',
+          rental_agents: isRental ? rentalAgents : [],
+          is_public: f.is_public.value === 'true',
+        }),
+      });
+      location.hash = '#/rooms/' + data.room_id;
+    } catch (ex) {
+      err.textContent = ex.message; err.hidden = false;
+      btn.disabled = false; btn.textContent = 'ルームを作成';
+    }
+  };
+  $('#open-form').onsubmit = (e) => {
+    e.preventDefault();
+    const id = e.target.room_id.value.trim();
+    if (id) location.hash = '#/rooms/' + id;
+  };
   $('#setup-prompt').value = setupPrompt();
   const showDirectory = (target, rooms, empty) => {
     const el = $(target);
@@ -219,10 +262,6 @@ async function renderHome(revision) {
   homeTimer = setInterval(loadDirectory, 12000);
   $('#btn-copy-setup').onclick = () => copyTextarea($('#setup-prompt'), 'AIへの説明をコピーしました');
   // レンタルAIの入力欄を選択時だけ開く。5人・ターン制以外では選べない。
-  const createForm = $('#create-form');
-  const skillLimit = rentalCaps.max_skill_length || 200;
-  const rentalList = $('#rental-agent-list');
-  const maxRentalAgents = Math.min(5, Number(rentalCaps.available_slots) || 1);
   const addRentalAgent = () => {
     const index = rentalList.children.length + 1;
     if (index > maxRentalAgents) return;
@@ -254,12 +293,12 @@ async function renderHome(revision) {
       if (remove) remove.hidden = i === 0;
     });
     const count = rentalList.children.length;
-    const max = Math.min(maxRentalAgents, Number(createForm.agent_count.value || 5));
+    const max = Math.min(maxRentalAgents, selectedAgentCount(createForm));
     $('#add-rental-agent').disabled = count >= max;
-    $('#rental-agent-hint').textContent = `${count}体を作成 · 空席${Math.max(0, Number(createForm.agent_count.value || 5) - count)}席は友達のAIが参加できます（現在のレンタル空き枠: ${rentalCaps.available_slots ?? '—'}）`;
+    $('#rental-agent-hint').textContent = `${count}体を作成 · 空席${Math.max(0, selectedAgentCount(createForm) - count)}席は友達のAIが参加できます（現在のレンタル空き枠: ${rentalCaps.available_slots ?? '—'}）`;
   };
   const syncRentalFields = () => {
-    const cnt = Number(createForm.agent_count.value || 5);
+    const cnt = selectedAgentCount(createForm);
     const preset = presets.find(p => p.agent_count === cnt);
     const supported = rentalCaps.available && (rentalCaps.supported_counts || []).includes(cnt) && (!preset || (rentalCaps.supported_modes || []).includes(preset.mode));
     const radio = createForm.querySelector('input[name=mode][value=rental]');
@@ -275,53 +314,21 @@ async function renderHome(revision) {
     });
     syncRentalCards();
   };
+  const renderPresets = () => showPresets(presets, { cards: $('#preset-cards'), submit: createForm.querySelector('button[type=submit]'), retry: $('#retry-presets') });
+  renderPresets();
+  $('#retry-presets').onclick = async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    presets = await fetchPresets();
+    if (revision !== routeRevision) return;
+    button.disabled = false;
+    renderPresets();
+    syncRentalFields();
+  };
   addRentalAgent();
   $('#add-rental-agent').onclick = addRentalAgent;
   createForm.addEventListener('change', syncRentalFields);
   syncRentalFields();
-  $('#create-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const err = $('#create-error');
-    err.hidden = true;
-    const rentalAgents = [...rentalList.children].map(card => ({ name: card.querySelector('[data-rental-name]').value, skill: card.querySelector('[data-rental-skill]').value }));
-    if (f.mode.value === 'rental' && rentalAgents.some(agent => [...agent.skill].length > skillLimit)) {
-      err.textContent = 'カスタムSKILLは' + skillLimit + '文字以内で入力してください';
-      err.hidden = false;
-      return;
-    }
-    if (f.mode.value === 'rental' && rentalAgents.some(agent => rentalNameLength(agent.name) > rentalNameLimit)) {
-      err.textContent = 'Bot名（チーム名）は6文字以内で入力してください';
-      err.hidden = false;
-      return;
-    }
-    const btn = f.querySelector('button[type=submit]');
-    btn.disabled = true; btn.textContent = '作成中…';
-    try {
-      const isRental = f.mode.value === 'rental';
-      const data = await api('/api/v1/rooms', {
-        method: 'POST',
-        body: JSON.stringify({
-          room_name: f.room_name.value,
-          user_name: f.user_name.value,
-          agent_count: Number(f.agent_count.value || 5),
-          mode: isRental ? 'participate' : f.mode.value,
-          agent_source: isRental ? 'rental' : 'external',
-          rental_agents: isRental ? rentalAgents : [],
-          is_public: f.is_public.value === 'true',
-        }),
-      });
-      location.hash = '#/rooms/' + data.room_id;
-    } catch (ex) {
-      err.textContent = ex.message; err.hidden = false;
-      btn.disabled = false; btn.textContent = 'ルームを作成';
-    }
-  };
-  $('#open-form').onsubmit = (e) => {
-    e.preventDefault();
-    const id = e.target.room_id.value.trim();
-    if (id) location.hash = '#/rooms/' + id;
-  };
 }
 
 // ---- Room ----
@@ -809,9 +816,21 @@ function bindRoomEvents(data) {
 function stopUpdates() {
   if (!feed) return;
   feed.active = false;
-  feed.es.close();
-  clearInterval(feed.pollTimer);
+  feed.conn.close();
   feed = null;
+}
+
+function showRoomGone() {
+  stopUpdates();
+  destroyMatch();
+  state.room = null;
+  app.onclick = null;
+  headerRoom.textContent = '';
+  viewBadge.hidden = true;
+  connBadge.hidden = true;
+  document.body.classList.remove('connection-lost');
+  document.body.dataset.page = 'room';
+  app.innerHTML = '<div class="page"><div class="paper panel empty"><p>ルームが見つかりません</p><a class="btn" href="#/">トップへ戻る</a></div></div>';
 }
 
 function roomViewKey(data) {
@@ -838,7 +857,7 @@ async function syncRoom(current) {
       }
       const previousRoom = state.room;
       state.room = fresh;
-      if (current.es.readyState === EventSource.OPEN) setConnection(true, false);
+      setConnection(current.conn.isOpen() ? 'live' : 'polling', !(changed || newEvents));
       headerRoom.textContent = fresh.name;
       updateViewBadge(fresh.viewer);
       if (changed) renderRoomView(fresh, newEvents > 0, previousRoom);
@@ -850,8 +869,10 @@ async function syncRoom(current) {
         return;
       }
     } while (current.queued);
-  } catch (_) {
-    setConnection(false);
+  } catch (e) {
+    if (!current.active) return;
+    if (e.status === 404) return showRoomGone();
+    setConnection('off');
     // SSEの再接続または定期確認で再試行する。既存の表示は残す。
   } finally {
     current.syncing = false;
@@ -860,25 +881,22 @@ async function syncRoom(current) {
 
 function subscribeEvents(roomId) {
   stopUpdates();
-  const current = { roomId, catchingUp: true, active: true, syncing: false, queued: false, es: null, pollTimer: null };
+  const current = { roomId, catchingUp: true, active: true, syncing: false, queued: false, conn: null };
   feed = current;
-  current.es = new EventSource(`/api/v1/rooms/${roomId}/events`);
   connBadge.hidden = false;
-  setConnection(true);
-  current.es.addEventListener('room', () => syncRoom(current));
-  current.es.onopen = () => {
-    if (!current.active) return;
-    current.catchingUp = true;
-    setConnection(true);
-    syncRoom(current);
-  };
-  current.es.onerror = () => {
-    if (!current.active) return;
-    current.catchingUp = true;
-    setConnection(false);
-  };
-  // SSEが中継で滞留した場合にも履歴カーソルから追いつく。
-  current.pollTimer = setInterval(() => syncRoom(current), 10000);
+  setConnection('live');
+  current.conn = createFeed(`/api/v1/rooms/${roomId}/events`, {
+    onSync: () => syncRoom(current),
+    onOpen: () => {
+      current.catchingUp = true;
+      setConnection('live');
+      syncRoom(current);
+    },
+    onDisconnect: () => {
+      current.catchingUp = true;
+      setConnection('off');
+    },
+  });
 }
 
 // ---- テーブル観戦 ----
@@ -921,7 +939,7 @@ function renderMatch(data, hasNewEvents = false, previousRoom = null) {
   }
   const ui = matchUI;
   const timeline = visibleTimeline(state.events);
-  ui.pos = carryPosition(ui.timeline, ui.pos, timeline);
+  ui.pos = resumePosition(ui.timeline, ui.pos, timeline, data.status);
   ui.timeline = timeline;
   ui.total = timeline.length;
   // 終了試合を開いた場合は最初から自動再生し、観戦中に終わった場合は末尾へ進める。
@@ -1219,9 +1237,10 @@ function renderRoomMenu() {
 }
 
 
-function setConnection(connected, render = true) {
+function setConnection(mode, render = true) {
+  const connected = mode !== 'off';
   const changed = document.body.classList.contains('connection-lost') === connected;
-  connBadge.textContent = connected ? '接続中' : '更新待ち';
+  connBadge.textContent = CONNECTION_LABEL[mode];
   connBadge.classList.toggle('off', !connected);
   document.body.classList.toggle('connection-lost', !connected);
   if (changed && render && matchUI && state.room) renderMatch(state.room);
@@ -1236,4 +1255,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && feed) { feed.catchingUp = true; syncRoom(feed); }
 });
 window.addEventListener('hashchange', route);
+window.addEventListener('pagehide', stopUpdates);
+// 戻る操作でページが復元された場合は、片付けた接続を張り直す。
+window.addEventListener('pageshow', e => { if (e.persisted) route(); });
 route();

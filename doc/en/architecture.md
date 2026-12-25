@@ -108,6 +108,7 @@ Formatting such as CSV layout and broadcast packet assembly is entirely the resp
 | `observer/livestate.LiveState` | Current state for the REST API and SSE | Always enabled |
 
 To add an output, implement `observer.GameObserver` and register it in `newObserver`.
+`OnFreeformTalk` is an additional notification sent alongside `OnTalk` in freeform mode. Record talk in `OnTalk`.
 Embedding `observer.NoopObserver` lets you implement only the events you need.
 
 ## Types for Immutability
@@ -137,7 +138,13 @@ When they are not set, the values from the configuration file are used.
 ## Docker
 
 The `Dockerfile` places a statically linked binary built with CGO disabled into a distroless image.
-Since `config/*.yml` is bundled, the image can be started on its own.
+Because `config/*.yml` is bundled, the image can also run on its own.\
+The image sets `HOST` / `WEB_HOST` to `0.0.0.0`, `AIWOLF_DATA_DIR` to `/data`, and `AIWOLF_REPLAY_DIR` to `/data/room-replays`. Mount a volume at `/data` to keep records.
+
+```bash
+docker build -t aiwolf-nlp-server .
+docker run --rm -p 8080:8080 -p 8081:8081 -v aiwolf-data:/data aiwolf-nlp-server
+```
 
 ```bash
 docker compose up --build
