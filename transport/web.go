@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
@@ -76,7 +77,8 @@ func (s *Server) buildWebRouter() *gin.Engine {
 
 	rooms := api.Group("/rooms")
 	rooms.GET("", s.handleListRooms)
-	rooms.POST("", s.handleCreateRoom)
+	createLimit := newIPRateLimiter(createRoomLimit, createRoomWindow)
+	rooms.POST("", createLimit.middleware(), s.handleCreateRoom)
 	rooms.POST("/:id/join", s.checkOrigin(), s.handleJoinRoom)
 	rooms.POST("/:id/leave", s.checkOrigin(), s.handleLeaveRoom)
 	rooms.POST("/:id/close", s.checkOrigin(), s.handleCloseRoom)
@@ -92,6 +94,51 @@ func (s *Server) buildWebRouter() *gin.Engine {
 	rooms.GET("/:id/events", s.handleRoomEvents)
 	api.GET("/rental-capabilities", s.handleRentalCapabilities)
 	return router
+}
+
+const (
+	createRoomLimit  = 30
+	createRoomWindow = 10 * time.Minute
+)
+
+// ipRateLimiter は接続元IPごとの固定窓カウンタ。
+// X-Forwarded-For は偽装できるため使わない。リバースプロキシ配下では全員で上限を共有する。
+type ipRateLimiter struct {
+	mu     sync.Mutex
+	limit  int
+	window time.Duration
+	now    func() time.Time
+	reset  time.Time
+	counts map[string]int
+}
+
+func newIPRateLimiter(limit int, window time.Duration) *ipRateLimiter {
+	return &ipRateLimiter{limit: limit, window: window, now: time.Now, counts: map[string]int{}}
+}
+
+func (l *ipRateLimiter) allow(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// 窓ごとに全消去し、IPの記録が溜まり続けないようにする。
+	if now := l.now(); !now.Before(l.reset) {
+		l.counts = map[string]int{}
+		l.reset = now.Add(l.window)
+	}
+	if l.counts[ip] >= l.limit {
+		return false
+	}
+	l.counts[ip]++
+	return true
+}
+
+func (l *ipRateLimiter) middleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !l.allow(c.RemoteIP()) {
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "ルームの作成が多すぎます。しばらく待ってから作成してください"})
+			return
+		}
+		c.Next()
+	}
 }
 
 // serveStatic はSPAの静的ファイルを返す。見つからなければindex.htmlにフォールバックしない
@@ -189,8 +236,12 @@ func jsonError(c *gin.Context, err error) {
 		code = http.StatusNotFound
 	case room.ErrNotHost, room.ErrNotAllowed, room.ErrSeatNotClaimable:
 		code = http.StatusForbidden
-	case room.ErrRoomFull, room.ErrAlreadyStarted:
+	case room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired:
 		code = http.StatusConflict
+	case room.ErrAdviceRateLimited, room.ErrAdviceLimit:
+		code = http.StatusTooManyRequests
+	case room.ErrTooManyRooms:
+		code = http.StatusServiceUnavailable
 	case room.ErrInvalidPhrase, room.ErrInvalidToken:
 		code = http.StatusUnauthorized
 	case room.ErrNotReady:
@@ -395,7 +446,7 @@ func (s *Server) handleRoomEvents(c *gin.Context) {
 	sess, _ := s.session(c)
 	ch, cancel, ok := s.roomManager.Subscribe(r, sess)
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "room not found"})
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "このルームの同時接続数が上限に達しています"})
 		return
 	}
 	defer cancel()
