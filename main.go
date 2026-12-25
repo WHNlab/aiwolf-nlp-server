@@ -84,5 +84,8 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	server.Run()
+	if err := server.Run(); err != nil {
+		slog.Error("サーバが異常終了しました", "error", err)
+		os.Exit(1)
+	}
 }

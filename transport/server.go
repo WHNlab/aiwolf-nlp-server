@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -139,37 +140,63 @@ func (s *Server) newObserver() observer.GameObserver {
 	return observer.NewComposite(observers...)
 }
 
-func (s *Server) Run() {
+// Run はシグナルを受けるまで待ち受ける。待受に失敗した場合はエラーを返す。
+func (s *Server) Run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	defer stop()
-	s.serve(ctx)
+	return s.serve(ctx)
 }
 
 // serve は ctx が終了するまで待ち受け、進行中のゲームを終えてから戻る。
-func (s *Server) serve(ctx context.Context) {
+func (s *Server) serve(ctx context.Context) error {
+	servers, listeners, err := s.listen()
+	if err != nil {
+		return err
+	}
+	return s.serveListeners(ctx, servers, listeners)
+}
+
+// listen はすべてのポートの確保に成功した場合だけ待受を返す。
+func (s *Server) listen() ([]*http.Server, []net.Listener, error) {
 	wsAddr := s.config.Server.WebSocket.Host + ":" + strconv.Itoa(s.config.Server.WebSocket.Port)
+	names := []string{"AI用WebSocketサーバ"}
 	servers := []*http.Server{newHTTPServer(wsAddr, s.buildRouter().Handler())}
-	slog.Info("AI用WebSocketサーバを起動します", "addr", wsAddr)
 	if s.config.Server.Web.Enable && s.roomManager != nil {
 		webAddr := s.config.Server.Web.Host + ":" + strconv.Itoa(s.config.Server.Web.Port)
+		names = append(names, "Webサーバ")
 		servers = append(servers, newHTTPServer(webAddr, s.buildWebRouter().Handler()))
-		slog.Info("Webサーバを起動します", "addr", webAddr)
 	}
 
+	var listeners []net.Listener
+	for i, srv := range servers {
+		ln, err := net.Listen("tcp", srv.Addr)
+		if err != nil {
+			for _, opened := range listeners {
+				opened.Close()
+			}
+			return nil, nil, fmt.Errorf("%sの待受に失敗しました: %w", names[i], err)
+		}
+		listeners = append(listeners, ln)
+	}
+	for i, srv := range servers {
+		slog.Info(names[i]+"を起動しました", "addr", srv.Addr)
+	}
+	return servers, listeners, nil
+}
+
+func (s *Server) serveListeners(ctx context.Context, servers []*http.Server, listeners []net.Listener) error {
 	errCh := make(chan error, len(servers))
-	for _, srv := range servers {
+	for i, srv := range servers {
 		go func() {
-			errCh <- srv.ListenAndServe()
+			errCh <- srv.Serve(listeners[i])
 		}()
 	}
 
+	var serveErr error
 	select {
 	case err := <-errCh:
-		slog.Error("サーバの起動に失敗しました", "error", err)
-		for _, srv := range servers {
-			srv.Close()
-		}
-		return
+		slog.Error("待受が停止したため、進行中のゲームを終えてから停止します", "error", err)
+		serveErr = fmt.Errorf("待受が停止しました: %w", err)
 	case <-ctx.Done():
 		slog.Info("シグナルを受信しました")
 	}
@@ -184,6 +211,7 @@ func (s *Server) serve(ctx context.Context) {
 			srv.Close()
 		}
 	}
+	return serveErr
 }
 
 // drain は受付を止め、全ゲームの終了後にレンタルAIを停止する。
