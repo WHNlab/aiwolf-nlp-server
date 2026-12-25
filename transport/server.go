@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -27,8 +28,12 @@ import (
 )
 
 const (
-	readHeaderTimeout = 10 * time.Second
-	idleTimeout       = 120 * time.Second
+	// maxMessageSize は1メッセージの受信上限。発言を含め十分な大きさに抑える。
+	maxMessageSize = 64 * 1024
+	// defaultNameTimeout は NAME 応答を待つ上限。
+	defaultNameTimeout = 10 * time.Second
+	readHeaderTimeout  = 10 * time.Second
+	idleTimeout        = 120 * time.Second
 	// httpShutdownTimeout は切れないSSE接続などを打ち切るまでの猶予。
 	httpShutdownTimeout = 5 * time.Second
 )
@@ -40,6 +45,8 @@ type Server struct {
 	roomManager         *room.Manager
 	rentalManager       *rental.Manager
 	closeRental         func() // ゲーム終了後に呼ぶことをテストで確認できるようにする
+	secretKey           string // 認証有効時のみ、起動時に読んで保持する
+	nameTimeout         time.Duration
 	liveState           *livestate.LiveState
 	jsonLogger          *service.JSONLogger
 	gameLogger          *service.GameLogger
@@ -61,7 +68,14 @@ func NewServer(config model.Config) (*Server, error) {
 				return true
 			},
 		},
-		liveState: livestate.New(),
+		liveState:   livestate.New(),
+		nameTimeout: defaultNameTimeout,
+	}
+	if config.Server.Authentication.Enable {
+		server.secretKey = os.Getenv("SECRET_KEY")
+		if len(server.secretKey) < util.MinSecretLength {
+			return nil, fmt.Errorf("認証を有効にする場合は SECRET_KEY に%dバイト以上の値を設定してください", util.MinSecretLength)
+		}
 	}
 	gameSettings, err := model.NewSetting(config)
 	if err != nil {
@@ -204,13 +218,40 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	header := r.Header.Clone()
+	query := r.URL.Query()
+	roomID := query.Get("room_id")
+	// ルーム接続は必ず席への割り当てで終わる。待機部屋へ流れる接続は JWT 認証を省かない。
+	isRoom := s.roomManager != nil && roomID != ""
+
+	// 未認証の接続にソケットを占有させないよう、検証できるものは Upgrade 前に確認する。
+	var playerToken string
+	if isRoom {
+		if err := s.checkSeat(roomID, query.Get("seat_token"), &header); err != nil {
+			slog.Warn("席への参加を拒否しました", "error", err)
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+	} else if s.config.Server.Authentication.Enable {
+		playerToken = query.Get("token")
+		if playerToken == "" {
+			playerToken = strings.ReplaceAll(header.Get("Authorization"), "Bearer ", "")
+		}
+		if !util.IsSignedPlayerToken(s.secretKey, playerToken) {
+			slog.Warn("トークンが無効です", "remote_addr", r.RemoteAddr)
+			http.Error(w, "トークンが無効です", http.StatusUnauthorized)
+			return
+		}
+	}
+
 	ws, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Error("クライアントのアップグレードに失敗しました", "error", err)
 		return
 	}
+	ws.SetReadLimit(maxMessageSize)
+	ws.SetReadDeadline(time.Now().Add(s.nameTimeout))
 	newConnection := model.NewConnection
-	if s.roomManager != nil && r.URL.Query().Get("room_id") != "" {
+	if isRoom {
 		newConnection = model.NewRoomConnection
 	}
 	conn, err := newConnection(ws, &header)
@@ -222,39 +263,35 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 		ws.Close()
 		return
 	}
-	if s.config.Server.Authentication.Enable {
-		token := r.URL.Query().Get("token")
-		if token != "" {
-			if !util.IsValidPlayerToken(os.Getenv("SECRET_KEY"), token, conn.TeamName) {
-				slog.Warn("トークンが無効です", "team_name", conn.TeamName)
-				conn.Conn.Close()
-				slog.Info("クライアントの接続を切断しました", "team_name", conn.TeamName)
-				return
-			}
-		} else {
-			token = strings.ReplaceAll(conn.Header.Get("Authorization"), "Bearer ", "")
-			if !util.IsValidPlayerToken(os.Getenv("SECRET_KEY"), token, conn.TeamName) {
-				slog.Warn("トークンが無効です", "team_name", conn.TeamName)
-				conn.Conn.Close()
-				slog.Info("クライアントの接続を切断しました", "team_name", conn.TeamName)
-				return
-			}
-		}
-	}
+	// 読み取りgoroutineが動き出しているため、並行に呼べる net.Conn 側で期限を解除する。
+	ws.NetConn().SetReadDeadline(time.Time{})
 
 	// seat_token付き接続はルームの席に割り当てる。無ければ従来の待機部屋へ。
-	if s.roomManager != nil {
-		if roomID := r.URL.Query().Get("room_id"); roomID != "" {
-			token := r.URL.Query().Get("seat_token")
-			if err := s.roomManager.AgentJoin(roomID, token, conn); err != nil {
-				slog.Warn("席への参加を拒否しました", "error", err)
-				conn.Conn.Close()
-				return
-			}
-			// 接続は席に保持され、ゲーム開始まで待機する。
-			return
+	if isRoom {
+		if err := s.roomManager.AgentJoin(roomID, query.Get("seat_token"), conn); err != nil {
+			slog.Warn("席への参加を拒否しました", "error", err)
+			conn.Conn.Close()
 		}
+		// 接続は席に保持され、ゲーム開始まで待機する。
+		return
+	}
+
+	if s.config.Server.Authentication.Enable && !util.IsValidPlayerToken(s.secretKey, playerToken, conn.TeamName) {
+		slog.Warn("トークンが無効です", "team_name", conn.TeamName)
+		conn.Conn.Close()
+		slog.Info("クライアントの接続を切断しました", "team_name", conn.TeamName)
+		return
 	}
 
 	s.manager.TryStartGame(*conn)
+}
+
+// checkSeat は席に座らせずに、席トークンを検証する。
+func (s *Server) checkSeat(roomID, seatToken string, header *http.Header) error {
+	// AgentJoin は空のBot名を状態変更の直前で拒否するため、そこまで到達すれば検証済み。
+	err := s.roomManager.AgentJoin(roomID, seatToken, &model.Connection{Header: header})
+	if errors.Is(err, model.ErrInvalidBotName) {
+		return nil
+	}
+	return err
 }
