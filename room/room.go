@@ -115,9 +115,14 @@ type Event struct {
 	Team       string    `json:"team,omitempty"`
 	CreatedAt  time.Time `json:"at"`
 	RevealNext bool      `json:"-"` // 翌日以降に公開（投票公開設定のとき）
-	OnlyIdx    []int     `json:"-"` // 指定idxの席所有者のみ（生存中）
-	RoleOnly   string    `json:"-"` // 指定役職の席所有者のみ（生存中）
-	Private    bool      `json:"-"` // 終了後も公開しない（個別相談）
+	// nil は制限なし、空配列は該当者なし（神視点と終了後だけ）。
+	OnlyIdx  []int  `json:"-"` // 指定idxの席所有者のみ（生存中）
+	RoleOnly string `json:"-"` // 指定役職の席所有者のみ（生存中）
+	Private  bool   `json:"-"` // 終了後も公開しない（個別相談）
+	// 投票非公開の設定では、死亡して神視点になった所有者にも終了まで見せない。
+	HiddenUntilEnd bool `json:"-"`
+	// 護衛成功はAIも知り得ないため、神視点以外には viewOf で「襲撃なし」に置き換える。
+	TargetSecret bool `json:"-"`
 }
 
 type subscriber struct {
@@ -254,10 +259,13 @@ func (r *Room) canSee(e *Event, sess *Session) bool {
 		}
 		return contains(e.OnlyIdx, seat.AgentIdx)
 	}
+	if e.HiddenUntilEnd {
+		return r.Status == StatusFinished || r.Status == StatusAborted
+	}
 	if r.viewModeOf(sess) == ViewOmniscient {
 		return true
 	}
-	if len(e.OnlyIdx) > 0 {
+	if e.OnlyIdx != nil {
 		if sess == nil {
 			return false
 		}
@@ -281,6 +289,18 @@ func (r *Room) canSee(e *Event, sess *Session) bool {
 		return false
 	}
 	return true
+}
+
+// viewOf は閲覧者へ渡す内容を返す。別イベントに分けると seq の欠番で護衛成功が分かるため、同じ1件を置き換える。
+// r.mu 保持中に呼ぶ。
+func (r *Room) viewOf(e *Event, sess *Session) *Event {
+	if !e.TargetSecret || r.viewModeOf(sess) == ViewOmniscient {
+		return e
+	}
+	masked := *e
+	guarded := false
+	masked.ToIdx, masked.Guarded, masked.Text = nil, &guarded, "襲撃なし"
+	return &masked
 }
 
 func contains(list []int, v int) bool {
