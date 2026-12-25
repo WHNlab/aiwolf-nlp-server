@@ -33,6 +33,8 @@ type ServerConfig struct {
 		// SecureCookie はTLS終端の背後で公開するときに有効にする。
 		SecureCookie bool `yaml:"secure_cookie"`
 	} `yaml:"web"`
+	// AllowedOrigins は同一ホスト以外でブラウザからの接続と読み取りを許すOrigin。
+	AllowedOrigins []string `yaml:"allowed_origins"`
 	Authentication struct {
 		Enable bool `yaml:"enable"`
 	} `yaml:"authentication"`

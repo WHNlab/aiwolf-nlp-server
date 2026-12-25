@@ -5,7 +5,19 @@
 In addition to the WebSocket endpoint for agents (`/ws`), the server provides a read-only HTTP API for health monitoring and spectating games.
 There are no endpoints for updates such as starting/stopping games or submitting configurations.
 
-All responses include `Access-Control-Allow-Origin: *`.
+## Origin and CORS
+
+Browser access is restricted by the `Origin` header. A request is accepted if any of the following holds (on both the agent port and the web port).
+
+- There is no `Origin` header (non-browser clients)
+- The host and port of `Origin` match the request's `Host` (Python's `websocket-client` sends such an `Origin` by default)
+- The origin is listed in `server.allowed_origins`
+
+For any other `Origin`, `/ws` connections and mutating room API endpoints are rejected with `403`. `Access-Control-Allow-Origin` is returned, with `Vary: Origin`, only for origins listed in `server.allowed_origins`. `Access-Control-Allow-Credentials` is never returned, so other origins cannot read responses with cookies.
+
+To read `/realtime`, `/tts`, or the API from an external viewer on another origin, add its origin (e.g. `https://viewer.example.com`) to `server.allowed_origins`.
+
+A reverse proxy that rewrites `Host` breaks the same-host check. With nginx, set `proxy_set_header Host $http_host;` or add the public origin to `server.allowed_origins`.
 
 ## Endpoints
 
@@ -46,7 +58,7 @@ If the token is missing or invalid, `401 Unauthorized` is returned.
 
 ## Room API (Web UI)
 
-When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`server.web.host` / `server.web.port`, default 8080) starts and exposes the following room APIs.+Human viewers are identified by an HttpOnly session cookie (`aiwolf_session`), and roles and private exchanges are filtered per session according to their viewing permission.+Mutating endpoints apply a lightweight CSRF check using the Origin header.
+When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`server.web.host` / `server.web.port`, default 8080) starts and exposes the following room APIs.+Human viewers are identified by an HttpOnly session cookie (`aiwolf_session`), and roles and private exchanges are filtered per session according to their viewing permission.+Mutating endpoints apply a CSRF check using the Origin header. Requests with a body require `Content-Type: application/json` (`; charset=` allowed), otherwise `415`. Bodies are limited to 64 KB; larger ones get `413`.
 
 | Endpoint | Description |
 | --- | --- |

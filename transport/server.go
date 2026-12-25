@@ -48,6 +48,7 @@ type Server struct {
 	closeRental         func() // ゲーム終了後に呼ぶことをテストで確認できるようにする
 	secretKey           string // 認証有効時のみ、起動時に読んで保持する
 	nameTimeout         time.Duration
+	allowedOrigins      []string
 	liveState           *livestate.LiveState
 	jsonLogger          *service.JSONLogger
 	gameLogger          *service.GameLogger
@@ -62,16 +63,17 @@ func NewServer(config model.Config) (*Server, error) {
 			return nil, errors.New("公開WebSocket URLには認証情報・クエリなしのws://またはwss:// URLを指定してください")
 		}
 	}
-	server := &Server{
-		config: config,
-		upgrader: websocket.Upgrader{
-			CheckOrigin: func(r *http.Request) bool {
-				return true
-			},
-		},
-		liveState:   livestate.New(),
-		nameTimeout: defaultNameTimeout,
+	allowedOrigins, err := normalizeAllowedOrigins(config.Server.AllowedOrigins)
+	if err != nil {
+		return nil, err
 	}
+	server := &Server{
+		config:         config,
+		allowedOrigins: allowedOrigins,
+		liveState:      livestate.New(),
+		nameTimeout:    defaultNameTimeout,
+	}
+	server.upgrader.CheckOrigin = server.originAllowed
 	if config.Server.Authentication.Enable {
 		server.secretKey = os.Getenv("SECRET_KEY")
 		if len(server.secretKey) < util.MinSecretLength {
