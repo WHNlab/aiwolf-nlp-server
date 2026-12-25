@@ -18,6 +18,8 @@ type GameLog struct {
 	file *logFile
 	logs []string
 	mu   sync.Mutex
+	// 追記に失敗すると行が欠けるため、次回は全体を書き直す。
+	needsRewrite bool
 }
 
 func NewGameLogger(config model.Config) *GameLogger {
@@ -62,6 +64,18 @@ func (g *GameLogger) AppendLog(id string, log string) error {
 	// 古い内容が後から書かれないよう、保存まで排他する。
 	data.mu.Lock()
 	defer data.mu.Unlock()
+	firstLine := len(data.logs) == 0
 	data.logs = append(data.logs, log)
-	return data.file.save([]byte(strings.Join(data.logs, "\n")))
+	if data.needsRewrite {
+		err := data.file.save([]byte(strings.Join(data.logs, "\n")))
+		data.needsRewrite = err != nil
+		return err
+	}
+	// 全体の書き直しは行数の二乗で書き込みが増えるため、追記する。
+	err := appendGameFileLine(data.file, log, firstLine)
+	if err != nil {
+		slog.Error("ログの保存に失敗しました", "game_id", id, "path", data.file.path(), "error", err)
+		data.needsRewrite = true
+	}
+	return err
 }

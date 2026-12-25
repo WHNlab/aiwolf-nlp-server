@@ -92,9 +92,15 @@ func NewServer(config model.Config) (*Server, error) {
 	}
 	if config.TTSBroadcaster.Enable {
 		server.ttsBroadcaster = service.NewTTSBroadcaster(config)
+		if err := server.ttsBroadcaster.Start(); err != nil {
+			return nil, err
+		}
 	}
 	if config.RealtimeBroadcaster.Enable {
-		server.realtimeBroadcaster = service.NewRealtimeBroadcaster(config)
+		server.realtimeBroadcaster, err = service.NewRealtimeBroadcaster(config)
+		if err != nil {
+			return nil, fmt.Errorf("リアルタイム配信の初期化に失敗しました: %w", err)
+		}
 	}
 	var matchOptimizer *matchmaking.MatchOptimizer
 	if config.Matching.IsOptimize {
@@ -225,6 +231,12 @@ func (s *Server) drain() {
 	s.manager.WaitAllFinished()
 	if s.roomManager != nil {
 		s.roomManager.Wait()
+	}
+	if s.realtimeBroadcaster != nil {
+		s.realtimeBroadcaster.Close()
+	}
+	if s.ttsBroadcaster != nil {
+		s.ttsBroadcaster.Close()
 	}
 	if s.closeRental != nil {
 		s.closeRental()

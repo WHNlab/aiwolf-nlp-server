@@ -197,10 +197,13 @@ A game log has one record per line with comma-separated columns (no quoting). To
 
 - `enable`: Whether to enable the real-time broadcaster.
 - `delay`: The delay time for packet transmission (used for adjusting TTS broadcaster lag).
+  Packets are written to the file and `games.json` after this delay, keeping their order. `0` writes immediately. When the server stops, pending packets are written at once.
 - `output_dir`: The directory for real-time broadcast logs.
   Please be aware that all files in this directory will be made public.
 - `filename`: The filename for the real-time broadcast logs.
   No extension is needed. `{game_id}` will be replaced with the game ID, `{timestamp}` with the timestamp, and `{teams}` with the team names.
+
+`games.json` lists only games being broadcast; finished games (once their delayed packets are written) are removed. The server fails to start if the output directory cannot be initialized.
 
 > [!NOTE]
 > The real-time broadcaster is a feature for broadcasting the progress of the game in real-time.\
@@ -220,7 +223,9 @@ During the game server's operation, the VOICEVOX server must always be running.
 
 Only daytime talk (`talk`) and the game start/end announcements are voiced. `/tts` can be listened to while a game is in progress, so whispers are not voiced.
 
-Utterances are put into a per-game queue (up to 256 entries) and synthesized one at a time in order. The game does not wait for synthesis or playback, so the stream may lag behind the game. Utterances arriving while the queue is full are not voiced and a warning is logged. Utterances remaining at the end of a game are synthesized before the worker exits, but are discarded if the server is stopped.
+Utterances are put into a per-game queue (up to 256 entries) and synthesized one at a time in order. The game does not wait for synthesis or playback, so the stream may lag behind the game. Utterances arriving while the queue is full are not voiced and a warning is logged. Utterances remaining at the end of a game are synthesized before the worker exits. Stopping the server also waits for synthesis, but gives up after 30 seconds.
+
+After the last utterance is synthesized, the playlist is terminated with `#EXT-X-ENDLIST`. Segments are deleted after the total playback time plus one minute. Anything not deleted before the server stops is removed on the next startup. The server fails to start if that startup cleanup fails.
 
 - `enable`: Whether to enable the TTS broadcaster.
 - `async`: Kept for compatibility; the value is not used. Speech synthesis always runs asynchronously from the game.

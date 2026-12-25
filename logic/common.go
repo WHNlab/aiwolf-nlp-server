@@ -202,12 +202,17 @@ func (g *Game) gameState() model.GameState {
 			Idx:     a.Idx,
 			Team:    a.TeamName,
 			Name:    a.GameName,
-			Profile: a.ProfileDescription,
 			Role:    a.Role.Name,
 			IsAlive: g.isAlive(a),
 		}
+		// observer が書き換えてもゲーム側に及ばないよう、複製を渡す。
+		if a.ProfileDescription != nil {
+			description := *a.ProfileDescription
+			agent.Profile = &description
+		}
 		if a.Profile != nil {
-			agent.Avatar = &a.Profile.AvatarURL
+			avatar := a.Profile.AvatarURL
+			agent.Avatar = &avatar
 		}
 		agents = append(agents, agent)
 	}
