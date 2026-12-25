@@ -157,8 +157,12 @@ func LoadFromPath(path string) (*Config, error) {
 		return nil, err
 	}
 	var config Config
-	if err := yaml.Unmarshal(data, &config); err != nil {
+	if err := yaml.UnmarshalStrict(data, &config); err != nil {
 		slog.Error("設定ファイルのパースに失敗しました", "error", err)
+		return nil, err
+	}
+	if err := config.Validate(); err != nil {
+		slog.Error("設定ファイルの内容が不正です", "error", err)
 		return nil, err
 	}
 	return &config, nil
