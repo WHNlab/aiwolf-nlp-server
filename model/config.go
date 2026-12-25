@@ -30,6 +30,8 @@ type ServerConfig struct {
 		Enable bool   `yaml:"enable"`
 		Host   string `yaml:"host"`
 		Port   int    `yaml:"port"`
+		// SecureCookie はTLS終端の背後で公開するときに有効にする。
+		SecureCookie bool `yaml:"secure_cookie"`
 	} `yaml:"web"`
 	Authentication struct {
 		Enable bool `yaml:"enable"`
