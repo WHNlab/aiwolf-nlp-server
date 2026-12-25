@@ -130,6 +130,8 @@ type worker struct {
 	info     infoIn // 直近のinfo
 	talks    []talkIn
 	whispers []talkIn
+	// サーバは前日分しか送らないため、この席が受け取った結果を日付ごとに残す。
+	history map[int]dayRecord
 	// サーバは全パケットで受信箱を空にするため、AIが読むまでここに保持する。
 	advice    []pendingAdvice
 	adviceSeq int
@@ -290,11 +292,15 @@ func (w *worker) handle(p *packetIn) {
 	}
 
 	w.mu.Lock()
+	if p.Request == "INITIALIZE" {
+		w.history = nil
+	}
 	if p.Setting != nil {
 		w.setting = *p.Setting
 	}
 	if p.Info != nil {
 		w.info = *p.Info
+		w.recordHistoryLocked(p.Info)
 		for _, message := range p.Info.OwnerMessages {
 			w.addAdviceLocked(message)
 		}
