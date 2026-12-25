@@ -107,7 +107,7 @@ matching:
   is_optimize: false
   team_count: 13
   game_count: 13
-  output_path: ./log/match_optimizer.json
+  output_path: ./log/match_optimizer_default_en_13.json
   infinite_loop: false
 
 custom_profile:
