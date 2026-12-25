@@ -144,3 +144,20 @@ func TestSessionsAreBounded(t *testing.T) {
 		t.Fatal("参加中のセッションを破棄しました")
 	}
 }
+
+func TestStartWithoutConnectionsReportsNotReady(t *testing.T) {
+	m, _ := newBatchRentalManager(t)
+	r, host := createRoom(t, m, "external")
+	// 人数の確認後に接続が失われた状態を再現する。
+	r.mu.Lock()
+	for _, s := range r.Seats {
+		s.Connected = true
+	}
+	r.mu.Unlock()
+	if err := m.Start(r, host); err != ErrNotReady {
+		t.Fatalf("開始できないことが返りません: %v", err)
+	}
+	if status(r) != StatusWaiting {
+		t.Fatal("待機状態に戻っていません")
+	}
+}

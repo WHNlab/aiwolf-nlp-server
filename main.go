@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/transport"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
+	"gopkg.in/yaml.v2"
 )
 
 var (
@@ -56,10 +58,13 @@ func main() {
 		os.Exit(0)
 	}
 
-	config, err := model.LoadFromPath(*configPath)
-	if err != nil {
-		panic(err)
+	// 縮約モードは -s と -d だけを使うため、-c の読み込みより先に分岐する。
+	if *reductionMode {
+		matchmaking.Reduction(*loadConfig(*srcConfigPath), *loadConfig(*dstConfigPath))
+		return
 	}
+
+	config := loadConfig(*configPath)
 	config.ApplyEnvOverrides()
 
 	if *analyzerMode {
@@ -67,25 +72,36 @@ func main() {
 		return
 	}
 
-	if *reductionMode {
-		srcConfig, err := model.LoadFromPath(*srcConfigPath)
-		if err != nil {
-			panic(err)
-		}
-		dstConfig, err := model.LoadFromPath(*dstConfigPath)
-		if err != nil {
-			panic(err)
-		}
-		matchmaking.Reduction(*srcConfig, *dstConfig)
-		return
-	}
-
 	server, err := transport.NewServer(*config)
 	if err != nil {
-		panic(err)
+		fatal("サーバを作成できません", err)
 	}
 	if err := server.Run(); err != nil {
-		slog.Error("サーバが異常終了しました", "error", err)
-		os.Exit(1)
+		fatal("サーバが異常終了しました", err)
 	}
+}
+
+func fatal(msg string, err error) {
+	slog.Error(msg, "error", err)
+	os.Exit(1)
+}
+
+func loadConfig(path string) *model.Config {
+	config, err := model.LoadFromPath(path)
+	if err != nil {
+		fatal("設定を読み込めません", fmt.Errorf("%s: %w", path, err))
+	}
+	// 誤記したキーは黙って無視されるため知らせる。既存の設定が起動できなくならないよう警告に留める。
+	if err := checkUnknownKeys(path); err != nil {
+		slog.Warn("設定ファイルに解釈できないキーがあります", "path", path, "error", err)
+	}
+	return config
+}
+
+func checkUnknownKeys(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return yaml.UnmarshalStrict(data, &model.Config{})
 }

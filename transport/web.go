@@ -1,7 +1,8 @@
 package transport
 
 import (
-	"io"
+	"encoding/json"
+	"errors"
 	"io/fs"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aiwolfdial/aiwolf-nlp-server/rental"
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
 	"github.com/aiwolfdial/aiwolf-nlp-server/web"
 	"github.com/gin-gonic/gin"
@@ -138,7 +140,7 @@ func (s *Server) serveStatic(c *gin.Context, fsys fs.FS, path string) {
 	}
 	data, err := fs.ReadFile(fsys, path)
 	if err != nil {
-		c.Status(http.StatusNotFound)
+		c.JSON(http.StatusNotFound, gin.H{"error": "ファイルが見つかりません"})
 		return
 	}
 	// Content-Typeは拡張子で決める。embedの自動判定は未対応。
@@ -211,27 +213,32 @@ func (s *Server) roomParam(c *gin.Context) *room.Room {
 	return s.roomManager.GetRoom(c.Param("id"))
 }
 
-func jsonError(c *gin.Context, err error) {
-	code := http.StatusBadRequest
-	switch err {
-	case room.ErrRoomNotFound:
-		code = http.StatusNotFound
-	case room.ErrNotHost, room.ErrNotAllowed, room.ErrSeatNotClaimable:
-		code = http.StatusForbidden
-	case room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired:
-		code = http.StatusConflict
-	case room.ErrAdviceRateLimited, room.ErrAdviceLimit:
-		code = http.StatusTooManyRequests
-	case room.ErrTooManyRooms:
-		code = http.StatusServiceUnavailable
-	case room.ErrInvalidPhrase, room.ErrInvalidToken:
-		code = http.StatusUnauthorized
-	case room.ErrNotReady:
-		code = http.StatusConflict
-	case room.ErrRentalUnavailable, room.ErrShuttingDown:
-		code = http.StatusServiceUnavailable
+// errorStatuses に無いエラーは、入力の誤りとして400にする。
+var errorStatuses = []struct {
+	code int
+	errs []error
+}{
+	{http.StatusNotFound, []error{room.ErrRoomNotFound}},
+	{http.StatusForbidden, []error{room.ErrNotHost, room.ErrNotAllowed, room.ErrSeatNotClaimable}},
+	{http.StatusConflict, []error{room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired, room.ErrNotReady, room.ErrRentalInUse}},
+	{http.StatusTooManyRequests, []error{room.ErrAdviceRateLimited, room.ErrAdviceLimit}},
+	{http.StatusUnauthorized, []error{room.ErrInvalidPhrase, room.ErrInvalidToken}},
+	{http.StatusServiceUnavailable, []error{room.ErrTooManyRooms, room.ErrRentalUnavailable, room.ErrRentalSlots, room.ErrShuttingDown, rental.ErrNoWorkers, rental.ErrUnavailable}},
+}
+
+func errorStatus(err error) int {
+	for _, status := range errorStatuses {
+		for _, target := range status.errs {
+			if errors.Is(err, target) {
+				return status.code
+			}
+		}
 	}
-	c.JSON(code, gin.H{"error": err.Error()})
+	return http.StatusBadRequest
+}
+
+func jsonError(c *gin.Context, err error) {
+	c.JSON(errorStatus(err), gin.H{"error": err.Error()})
 }
 
 // ---- ハンドラ ----
@@ -270,7 +277,7 @@ func (s *Server) handleRoomPresets(c *gin.Context) {
 }
 
 func (s *Server) handleCreateRoom(c *gin.Context) {
-	sess, fresh := s.session(c)
+	sess, _ := s.session(c)
 	var body struct {
 		RoomName     string             `json:"room_name"`
 		UserName     string             `json:"user_name"`
@@ -302,9 +309,6 @@ func (s *Server) handleCreateRoom(c *gin.Context) {
 		jsonError(c, err)
 		return
 	}
-	if fresh {
-		s.setSessionCookie(c, sess)
-	}
 	c.JSON(http.StatusOK, r.Project(sess))
 }
 
@@ -329,7 +333,6 @@ func (s *Server) handleJoinRoom(c *gin.Context) {
 		return
 	}
 	sess, _ := s.session(c)
-	s.setSessionCookie(c, sess)
 	var body struct {
 		Name        string `json:"name"`
 		Mode        string `json:"mode"`
@@ -432,25 +435,7 @@ func (s *Server) handleRoomEvents(c *gin.Context) {
 		return
 	}
 	defer cancel()
-	c.Header("Cache-Control", "no-cache, no-transform")
-	c.Header("X-Accel-Buffering", "no")
-	heartbeat := time.NewTicker(25 * time.Second)
-	defer heartbeat.Stop()
-	c.Stream(func(w io.Writer) bool {
-		select {
-		case payload, ok := <-ch:
-			if !ok {
-				return false
-			}
-			c.SSEvent("room", string(payload))
-			return true
-		case <-heartbeat.C:
-			c.SSEvent("heartbeat", "{}")
-			return true
-		case <-c.Request.Context().Done():
-			return false
-		}
-	})
+	streamSSE(c, ch, "room", func(payload json.RawMessage) any { return string(payload) })
 }
 
 func (s *Server) handleClaimSeat(c *gin.Context) {
