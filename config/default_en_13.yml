@@ -266,18 +266,18 @@ custom_profile:
 json_logger:
   enable: true
   output_dir: ./log/json
-  filename: "{timestamp}_{teams}"
+  filename: "{timestamp}_{teams}_{game_id}"
 
 game_logger:
   enable: true
   output_dir: ./log/game
-  filename: "{timestamp}_{teams}"
+  filename: "{timestamp}_{teams}_{game_id}"
 
 realtime_broadcaster:
   enable: true
   delay: 5s
   output_dir: ./log/realtime
-  filename: "{timestamp}_{teams}"
+  filename: "{timestamp}_{teams}_{game_id}"
 
 tts_broadcaster:
   enable: false
