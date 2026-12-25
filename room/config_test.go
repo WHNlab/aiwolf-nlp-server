@@ -73,3 +73,15 @@ func TestDistributedConfigsDisableTTS(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerImageListensOutsideAndStoresInData(t *testing.T) {
+	data, err := os.ReadFile("../Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"HOST=0.0.0.0", "WEB_HOST=0.0.0.0", "AIWOLF_DATA_DIR=/data ", "AIWOLF_REPLAY_DIR=/data/room-replays"} {
+		if !regexp.MustCompile(`(?m)^(ENV|\s)\s*` + regexp.QuoteMeta(strings.TrimSpace(v)) + `(\s|$)`).Match(data) {
+			t.Errorf("Dockerfileに %s がありません", v)
+		}
+	}
+}

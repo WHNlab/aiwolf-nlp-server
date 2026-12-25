@@ -30,6 +30,12 @@ COPY --from=build --chown=65532:65532 /out/cache /cache
 # 既定の設定を同梱して単体で起動できるようにする。/config をマウントすれば上書き可能。
 COPY --from=build /src/config/*.yml /config/
 
+# 既定の待ち受けはループバックのため、コンテナ外から接続できるようにし、記録は用意済みの /data へ保存する。
+ENV HOST=0.0.0.0 \
+    WEB_HOST=0.0.0.0 \
+    AIWOLF_DATA_DIR=/data \
+    AIWOLF_REPLAY_DIR=/data/room-replays
+
 EXPOSE 8080
 EXPOSE 8081
 ENTRYPOINT ["/aiwolf-nlp-server"]
