@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/matchmaking"
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
@@ -25,12 +26,20 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+const (
+	readHeaderTimeout = 10 * time.Second
+	idleTimeout       = 120 * time.Second
+	// httpShutdownTimeout は切れないSSE接続などを打ち切るまでの猶予。
+	httpShutdownTimeout = 5 * time.Second
+)
+
 type Server struct {
 	config              model.Config
 	upgrader            websocket.Upgrader
 	manager             *orchestrator.GameManager
 	roomManager         *room.Manager
 	rentalManager       *rental.Manager
+	closeRental         func() // ゲーム終了後に呼ぶことをテストで確認できるようにする
 	liveState           *livestate.LiveState
 	jsonLogger          *service.JSONLogger
 	gameLogger          *service.GameLogger
@@ -91,6 +100,7 @@ func NewServer(config model.Config) (*Server, error) {
 		}
 		server.rentalManager = rental.NewManager(config, os.Getenv("OPENAI_API_KEY"), dataDir)
 		server.roomManager.SetRentalDriver(server.rentalManager)
+		server.closeRental = server.rentalManager.Close
 	}
 	return server, nil
 }
@@ -116,46 +126,81 @@ func (s *Server) newObserver() observer.GameObserver {
 }
 
 func (s *Server) Run() {
-	router := s.buildRouter()
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		slog.Info("シグナルを受信しました")
-		if s.rentalManager != nil {
-			s.rentalManager.Close()
-		}
-		s.manager.BeginShutdown()
-		s.manager.WaitAllFinished()
-		stop()
-		os.Exit(0)
-	}()
+	s.serve(ctx)
+}
 
-	errCh := make(chan error, 2)
+// serve は ctx が終了するまで待ち受け、進行中のゲームを終えてから戻る。
+func (s *Server) serve(ctx context.Context) {
 	wsAddr := s.config.Server.WebSocket.Host + ":" + strconv.Itoa(s.config.Server.WebSocket.Port)
-	slog.Info("AI用WebSocketサーバを起動しました", "addr", wsAddr)
-	go func() {
-		errCh <- router.Run(wsAddr)
-	}()
-
+	servers := []*http.Server{newHTTPServer(wsAddr, s.buildRouter().Handler())}
+	slog.Info("AI用WebSocketサーバを起動します", "addr", wsAddr)
 	if s.config.Server.Web.Enable && s.roomManager != nil {
-		webRouter := s.buildWebRouter()
 		webAddr := s.config.Server.Web.Host + ":" + strconv.Itoa(s.config.Server.Web.Port)
-		slog.Info("Webサーバを起動しました", "addr", webAddr)
+		servers = append(servers, newHTTPServer(webAddr, s.buildWebRouter().Handler()))
+		slog.Info("Webサーバを起動します", "addr", webAddr)
+	}
+
+	errCh := make(chan error, len(servers))
+	for _, srv := range servers {
 		go func() {
-			errCh <- webRouter.Run(webAddr)
+			errCh <- srv.ListenAndServe()
 		}()
 	}
 
-	if err := <-errCh; err != nil {
+	select {
+	case err := <-errCh:
 		slog.Error("サーバの起動に失敗しました", "error", err)
+		for _, srv := range servers {
+			srv.Close()
+		}
+		return
+	case <-ctx.Done():
+		slog.Info("シグナルを受信しました")
+	}
+
+	// 対戦中のAIや観戦者のため、ゲームが終わるまでは待ち受けを続ける。
+	s.drain()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
+	defer cancel()
+	for _, srv := range servers {
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			srv.Close()
+		}
+	}
+}
+
+// drain は受付を止め、全ゲームの終了後にレンタルAIを停止する。
+func (s *Server) drain() {
+	s.manager.BeginShutdown()
+	if s.roomManager != nil {
+		s.roomManager.BeginShutdown()
+	}
+	s.manager.WaitAllFinished()
+	if s.roomManager != nil {
+		s.roomManager.Wait()
+	}
+	if s.closeRental != nil {
+		s.closeRental()
+	}
+}
+
+// WriteTimeout は SSE を切ってしまうため設定しない。
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 }
 
 func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 	if s.manager.IsShuttingDown() {
 		slog.Warn("シグナルを受信したため、新しい接続を受け付けません")
+		http.Error(w, "サーバは停止準備中です", http.StatusServiceUnavailable)
 		return
 	}
 	header := r.Header.Clone()

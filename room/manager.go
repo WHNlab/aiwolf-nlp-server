@@ -33,7 +33,32 @@ type Manager struct {
 	sessions   map[string]*Session
 	seatTokens sync.Map // トークン→*Seat。r.muの内側でも書き込めるようsync.Mapにする。
 	seatConns  sync.Map // *Seat → *model.Connection（ゲーム開始時に束ねる）
+	// drainMu は games.Add を停止開始より前に限定する。r.mu より先に取る。
+	drainMu  sync.Mutex
+	draining bool
+	games    sync.WaitGroup
 }
+
+// BeginShutdown 以降はルームの作成・参加・開始と、レンタルAIの再接続を拒否する。
+func (m *Manager) BeginShutdown() {
+	m.drainMu.Lock()
+	defer m.drainMu.Unlock()
+	m.draining = true
+}
+
+func (m *Manager) isShuttingDown() bool {
+	m.drainMu.Lock()
+	defer m.drainMu.Unlock()
+	return m.draining
+}
+
+// Wait は開始済みゲームが対戦記録の保存まで終えるのを待つ。BeginShutdown の後に呼ぶ。
+func (m *Manager) Wait() {
+	m.games.Wait()
+}
+
+// ErrShuttingDown はサーバ停止準備中の操作を拒否する。
+var ErrShuttingDown = errors.New("サーバは停止準備中です")
 
 // RentalDriver はレンタルAIの実行管理を抽象化する。
 // room は呼び出しだけを担い、実装は rental パッケージが提供する。
@@ -176,6 +201,9 @@ func normalizeRentalProfile(name, skill string) (string, string, error) {
 
 // CreateRoom は部屋を作り、作成者をホストとして登録する。
 func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
+	if m.isShuttingDown() {
+		return nil, ErrShuttingDown
+	}
 	p.RoomName = strings.TrimSpace(p.RoomName)
 	p.UserName = strings.TrimSpace(p.UserName)
 	if p.RoomName == "" {
@@ -397,6 +425,9 @@ func (m *Manager) ListRooms(status, query string) []map[string]any {
 
 // Join はユーザーを部屋へ入室させる。mode=participate なら空席を1つ確保する。
 func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalName, rentalSkill string) (*Member, error) {
+	if m.isShuttingDown() {
+		return nil, ErrShuttingDown
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, ErrNameRequired
@@ -682,6 +713,9 @@ func (m *Manager) updateRentalState(roomID, seatID, token, state, msg string) {
 // UpdateRental は待機中のレンタル席の名前・SKILLを更新し、接続をやり直す。
 // seatIDが空なら本人の席を選び、追加席は管理する部屋主だけが変更できる。
 func (m *Manager) UpdateRental(r *Room, sess *Session, seatID, name, skill string) error {
+	if m.isShuttingDown() {
+		return ErrShuttingDown
+	}
 	if sess == nil {
 		return ErrNotAllowed
 	}
@@ -723,23 +757,34 @@ func (m *Manager) UpdateRental(r *Room, sess *Session, seatID, name, skill strin
 
 // Start はホスト操作でゲームを開始する。
 func (m *Manager) Start(r *Room, sess *Session) error {
+	if err := m.reserveStart(r, sess); err != nil {
+		return err
+	}
+	m.startGame(r)
+	return nil
+}
+
+// reserveStart は開始条件を確認し、ゲームを終了待ちの対象に登録する。
+func (m *Manager) reserveStart(r *Room, sess *Session) error {
+	// 停止判定と games.Add の間に BeginShutdown が割り込まないよう、登録まで保持する。
+	m.drainMu.Lock()
+	defer m.drainMu.Unlock()
+	if m.draining {
+		return ErrShuttingDown
+	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.Status != StatusWaiting {
-		r.mu.Unlock()
 		return ErrAlreadyStarted
 	}
 	if sess == nil || sess.UserID != r.HostID {
-		r.mu.Unlock()
 		return ErrNotHost
 	}
 	if r.connectedCount() != r.AgentCnt {
-		r.mu.Unlock()
 		return ErrNotReady
 	}
 	r.Status = StatusStarting
-	r.mu.Unlock()
-
-	m.startGame(r)
+	m.games.Add(1)
 	return nil
 }
 
@@ -756,6 +801,7 @@ func (m *Manager) startGame(r *Room) {
 		r.Status = StatusWaiting
 		r.mu.Unlock()
 		m.broadcast(r)
+		m.games.Done()
 		return
 	}
 	game := logic.NewGame(&r.Config, r.settings, conns)
@@ -780,6 +826,7 @@ func (m *Manager) startGame(r *Room) {
 	game.SetObserver(observer.NewComposite(recorder, m.newObserve()))
 
 	go func() {
+		defer m.games.Done()
 		win := game.Start()
 		r.mu.Lock()
 		if win == model.T_NONE {
