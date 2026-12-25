@@ -3,6 +3,7 @@ import { HistoryDrawer } from './history.js?v=__ASSET_VERSION__';
 import { REPLAYABLE_STATUS, isHiddenControlEvent, visibleTimeline, projectRoom, phaseAt, bannerText, replayDelayFor, resumePosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
 import { createFeed, CONNECTION_LABEL } from './feed.js?v=__ASSET_VERSION__';
 import { selectedAgentCount, showPresets } from './home.js?v=__ASSET_VERSION__';
+import { patchRegions, shareUrl, resultLabel, teamLabel } from './lobby.js?v=__ASSET_VERSION__';
 
 // AI人狼バトル！ SPA — ルーム作成・待機・観戦・自分のAI視点
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -17,6 +18,8 @@ let feed = null;
 let homeTimer = null;
 let homeSearchTimer = null;
 let routeRevision = 0;
+// 日本語変換中の入力欄。この欄を含む領域は変換が終わるまで差し替えない。
+let composingField = null;
 const rentalRetryPending = new Set();
 let rentalCaps = { available: false, max_skill_length: 200, supported_counts: [5], supported_modes: ['turn'], reason: '' };
 const rentalNameLimit = 6;
@@ -260,6 +263,8 @@ async function renderHome(revision) {
   $('#room-search').oninput = () => { clearTimeout(homeSearchTimer); homeSearchTimer = setTimeout(loadDirectory, 220); };
   loadDirectory();
   homeTimer = setInterval(loadDirectory, 12000);
+  // hashを変えるとトップを再描画して入力中のフォームが消えるため、スクロールだけする。
+  $('a[href="#ai-setup"]').onclick = (e) => { e.preventDefault(); $('#ai-setup').scrollIntoView({ behavior: 'smooth' }); };
   $('#btn-copy-setup').onclick = () => copyTextarea($('#setup-prompt'), 'AIへの説明をコピーしました');
   // レンタルAIの入力欄を選択時だけ開く。5人・ターン制以外では選べない。
   const addRentalAgent = () => {
@@ -445,6 +450,7 @@ function renderJoin(data) {
       err.hidden = false;
       return;
     }
+    const revision = routeRevision;
     try {
       const out = await api(`/api/v1/rooms/${data.room_id}/join`, {
         method: 'POST',
@@ -456,8 +462,10 @@ function renderJoin(data) {
           rental_skill: isRental ? f.rental_skill.value : '',
         }),
       });
+      if (revision !== routeRevision) return;
       state.room = out;
       try { await refreshHistory(out.room_id, 0); } catch (_) { /* 通知の再接続時に再取得する */ }
+      if (revision !== routeRevision) return;
       renderRoomView(out);
       if (['waiting', 'starting', 'running'].includes(out.status)) subscribeEvents(out.room_id);
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
@@ -477,32 +485,14 @@ async function refreshHistory(roomId, cursor, current = null) {
 
 function renderRoomView(data, hasNewEvents = false, previousRoom = null) {
   if (!['waiting', 'starting'].includes(data.status)) return renderMatch(data, hasNewEvents, previousRoom);
-  const mobileView = $('#room-grid')?.className || 'room-grid';
-  const inviteOpen = $('#invite-detail') && !$('#invite-detail').hidden;
-  const inviteText = $('#invite-text')?.value || '';
-  const rentalValues = new Map([...app.querySelectorAll('.rental-edit-form')].map(form => [form.dataset.seatId, { name: form.rental_name.value, skill: form.rental_skill.value, open: form.closest('.rental-edit').open }]));
-  const focusedRentalForm = document.activeElement?.closest('.rental-edit-form');
-  const rentalFocus = focusedRentalForm ? { seatId: focusedRentalForm.dataset.seatId, name: document.activeElement.name } : null;
-  const rentalSelection = rentalFocus ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
-  const consultText = $('#consult-form textarea')?.value || '';
-  const focusedField = document.activeElement === $('#consult-form textarea') ? 'consult' : '';
-  const status = data.status;
-  const v = data.viewer;
-  const leftCol = seatListHtml(data);
-  const rightCol = rightPanelHtml(data);
-  const center = lobbyHtml(data);
-  app.innerHTML = `
+  if ($('#room-grid')?.dataset.roomId !== data.room_id) {
+    app.innerHTML = `
     <div class="page">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px">
-        <span class="sticky">${escapeHtml(data.name)}</span>
-        <span class="chip">RoomID <code>${data.room_id}</code></span>
-        <span class="chip chip-live">${statusLabel(status)}</span>
-        ${status === 'running' ? `<span class="chip chip-day">${data.day}日目</span>` : ''}
-      </div>
-      <div class="room-grid" id="room-grid">
-        <aside class="col-left">${leftCol}</aside>
-        <div class="col-center">${center}</div>
-        <aside class="col-right">${rightCol}</aside>
+      <div id="lobby-head" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px"></div>
+      <div class="room-grid" id="room-grid" data-room-id="${escapeHtml(data.room_id)}">
+        <aside class="col-left"></aside>
+        <div class="col-center"></div>
+        <aside class="col-right"></aside>
       </div>
     </div>
     <nav class="mobile-tabs">
@@ -510,26 +500,51 @@ function renderRoomView(data, hasNewEvents = false, previousRoom = null) {
       <button class="btn btn--small" data-tab="talk">会話</button>
       <button class="btn btn--small" data-tab="ai">自分のAI</button>
     </nav>`;
-  if ($('#room-grid')) $('#room-grid').className = mobileView;
-  if (inviteOpen && $('#invite-detail')) {
-    $('#invite-detail').hidden = false;
-    $('#invite-text').value = inviteText;
   }
-  if ($('#consult-form textarea')) $('#consult-form textarea').value = consultText;
-  app.querySelectorAll('.rental-edit-form').forEach(form => {
-    const saved = rentalValues.get(form.dataset.seatId);
-    if (!saved) return;
-    form.rental_name.value = saved.name;
-    form.rental_skill.value = saved.skill;
-    form.closest('.rental-edit').open = saved.open;
-    if (rentalFocus?.seatId === form.dataset.seatId) {
-      const field = form.elements.namedItem(rentalFocus.name);
-      field?.focus({ preventScroll: true });
-      if (field && rentalSelection) field.setSelectionRange(...rentalSelection);
+  const right = $('#room-grid > .col-right');
+  const inviteOpen = $('#invite-detail') && !$('#invite-detail').hidden;
+  const inviteText = $('#invite-text')?.value || '';
+  const rentalValues = new Map([...right.querySelectorAll('.rental-edit-form')].map(form => [form.dataset.seatId, { name: form.rental_name.value, skill: form.rental_skill.value, open: form.closest('.rental-edit').open }]));
+  const focusedRentalForm = document.activeElement?.closest('.rental-edit-form');
+  const rentalFocus = focusedRentalForm ? { seatId: focusedRentalForm.dataset.seatId, name: document.activeElement.name } : null;
+  const rentalSelection = rentalFocus ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const consultText = $('#consult-form textarea')?.value || '';
+  const focusedField = document.activeElement === $('#consult-form textarea') ? 'consult' : '';
+  const status = data.status;
+  const changed = patchRegions({
+    head: $('#lobby-head'),
+    left: $('#room-grid > .col-left'),
+    center: $('#room-grid > .col-center'),
+    right,
+  }, {
+    head: `<span class="sticky">${escapeHtml(data.name)}</span>
+        <span class="chip">RoomID <code>${escapeHtml(data.room_id)}</code></span>
+        <span class="chip chip-live">${statusLabel(status)}</span>`,
+    left: seatListHtml(data),
+    center: lobbyHtml(data),
+    right: rightPanelHtml(data),
+  }, el => !!composingField && el.contains(composingField));
+  if (changed.has('right')) {
+    if (inviteOpen && $('#invite-detail')) {
+      $('#invite-detail').hidden = false;
+      $('#invite-text').value = inviteText;
     }
-  });
+    if ($('#consult-form textarea')) $('#consult-form textarea').value = consultText;
+    right.querySelectorAll('.rental-edit-form').forEach(form => {
+      const saved = rentalValues.get(form.dataset.seatId);
+      if (!saved) return;
+      form.rental_name.value = saved.name;
+      form.rental_skill.value = saved.skill;
+      form.closest('.rental-edit').open = saved.open;
+      if (rentalFocus?.seatId === form.dataset.seatId) {
+        const field = form.elements.namedItem(rentalFocus.name);
+        field?.focus({ preventScroll: true });
+        if (field && rentalSelection) field.setSelectionRange(...rentalSelection);
+      }
+    });
+  }
   bindRoomEvents(data);
-  if (focusedField) $('#consult-form textarea')?.focus({ preventScroll: true });
+  if (changed.has('right') && focusedField) $('#consult-form textarea')?.focus({ preventScroll: true });
 }
 
 function statusLabel(s) {
@@ -563,7 +578,7 @@ function seatListHtml(data) {
   return `<div class="paper panel"><h3>参加者 ${data.connected} / ${data.agent_count}</h3>
     <ul class="seat-list">${rows}</ul>
     <details style="margin-top:12px"><summary class="field-hint" style="cursor:pointer;font-weight:700">役職構成</summary>
-    <p class="field-hint">${Object.entries(data.roles || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k}×${n}`).join(' / ')}</p></details>
+    <p class="field-hint">${Object.entries(data.roles || {}).filter(([, n]) => n > 0).map(([k, n]) => `${escapeHtml(roleLabel(k))}×${n}`).join(' / ')}</p></details>
   </div>`;
 }
 
@@ -583,11 +598,11 @@ function rightPanelHtml(data) {
     }
     if (k.divine_results && k.divine_results.length) {
       know += '<p class="field-hint">占い結果:</p>' + k.divine_results.map(r =>
-        `<div class="paper-inset" style="padding:6px 10px;margin-bottom:4px;font-size:0.85rem">${r.day}日目 ${escapeHtml(r.target || '?')} → ${escapeHtml(r.result === 'HUMAN' ? '人狼ではない' : r.result === 'WEREWOLF' ? '人狼' : r.result)}</div>`).join('');
+        `<div class="paper-inset" style="padding:6px 10px;margin-bottom:4px;font-size:0.85rem">${r.day}日目 ${escapeHtml(r.target || '?')} → ${escapeHtml(resultLabel(r.result))}</div>`).join('');
     }
     if (k.medium_results && k.medium_results.length) {
       know += '<p class="field-hint">霊媒結果:</p>' + k.medium_results.map(r =>
-        `<div class="paper-inset" style="padding:6px 10px;margin-bottom:4px;font-size:0.85rem">${r.day}日目 ${escapeHtml(r.target || '?')} → ${escapeHtml(r.result === 'HUMAN' ? '人狼ではない' : r.result === 'WEREWOLF' ? '人狼' : r.result)}</div>`).join('');
+        `<div class="paper-inset" style="padding:6px 10px;margin-bottom:4px;font-size:0.85rem">${r.day}日目 ${escapeHtml(r.target || '?')} → ${escapeHtml(resultLabel(r.result))}</div>`).join('');
     }
     html += `<div class="paper panel"><h3>自分のAI</h3>${know}</div>`;
   }
@@ -680,12 +695,12 @@ function eventHtml(e) {
     case 'attack_vote': return `<div class="event-sys event-whisper">🐺 ${escapeHtml(who)} → ${escapeHtml(to)}</div>`;
     case 'execute': return `<div class="event-sys">⚖ ${to ? escapeHtml(to) + 'が' : ''}${escapeHtml(e.text)}</div>`;
     case 'attack': return `<div class="event-sys">🌙 ${to ? escapeHtml(to) + 'が' : ''}${escapeHtml(e.text)}</div>`;
-    case 'divine_result': return `<div class="event-sys">🔮 占い: ${escapeHtml(to)} → ${escapeHtml(e.result)}</div>`;
-    case 'medium_result': return `<div class="event-sys">🕯 霊媒: ${escapeHtml(to)} → ${escapeHtml(e.result)}</div>`;
+    case 'divine_result': return `<div class="event-sys">🔮 占い: ${escapeHtml(to)} → ${escapeHtml(resultLabel(e.result))}</div>`;
+    case 'medium_result': return `<div class="event-sys">🕯 霊媒: ${escapeHtml(to)} → ${escapeHtml(resultLabel(e.result))}</div>`;
     case 'guard': return `<div class="event-sys">🛡 護衛: ${escapeHtml(who)} → ${escapeHtml(to)}</div>`;
     case 'game_start': return `<div class="event-sys">🚩 ${escapeHtml(e.text)}</div>`;
     case 'day': return '';
-    case 'game_end': return `<div class="event-sys">🏁 ${escapeHtml(e.text)} ${escapeHtml(e.team || '')}</div>`;
+    case 'game_end': return `<div class="event-sys">🏁 ${escapeHtml(e.text)} ${escapeHtml(teamLabel(e.team))}</div>`;
     case 'owner_advice': return `<div class="consult-msg mine" style="align-self:stretch">${escapeHtml(e.text)}<div class="meta">あなた → AI</div></div>`;
     case 'owner_note': return `<div class="consult-msg ai" style="align-self:stretch">${escapeHtml(e.text)}<div class="meta">AI → あなた</div></div>`;
     default: return '';
@@ -710,8 +725,20 @@ function bindRoomEvents(data) {
   const bs = $('#btn-start');
   if (bs) bs.onclick = async () => {
     bs.disabled = true; bs.textContent = '開始中…';
-    try { const out = await api(`/api/v1/rooms/${data.room_id}/start`, { method: 'POST', body: '{}' }); state.room = out; renderRoomView(out); }
-    catch (ex) { toast(ex.message); bs.disabled = false; bs.textContent = 'ゲームを開始'; }
+    const revision = routeRevision;
+    try {
+      const out = await api(`/api/v1/rooms/${data.room_id}/start`, { method: 'POST', body: '{}' });
+      if (revision !== routeRevision) return;
+      state.room = out;
+      // 表示内容が同じでも、無効化した開始ボタンは描き直す。
+      const center = $('#room-grid > .col-center');
+      if (center) center.renderedHtml = null;
+      renderRoomView(out);
+    }
+    catch (ex) {
+      if (revision !== routeRevision) return;
+      toast(ex.message); bs.disabled = false; bs.textContent = 'ゲームを開始';
+    }
   };
   const bc = $('#btn-close');
   if (bc) bc.onclick = async () => {
@@ -732,9 +759,7 @@ function bindRoomEvents(data) {
     } catch (ex) { toast(ex.message); }
   };
   const bsh = $('#btn-share');
-  if (bsh) bsh.onclick = () => {
-    navigator.clipboard?.writeText(location.href).then(() => toast('観戦URLをコピーしました'));
-  };
+  if (bsh) bsh.onclick = () => shareUrl(location.href, { clipboard: navigator.clipboard, notify: toast, ask: (m, v) => window.prompt(m, v) });
   const bi = $('#btn-invite');
   if (bi) bi.onclick = async () => {
     try {
@@ -788,10 +813,12 @@ function bindRoomEvents(data) {
     const seat = data.seats.find(s => s.seat_id === ef.dataset.seatId);
     if (!seat) return;
     const skillLimit = rentalCaps.max_skill_length || 200;
-    bindRentalNameCounter(ef.rental_name, ef.querySelector('.rental-name-counter'));
+    const firstBind = !ef.dataset.bound;
+    ef.dataset.bound = '1';
+    if (firstBind) bindRentalNameCounter(ef.rental_name, ef.querySelector('.rental-name-counter'));
     const ec = ef.querySelector('.skill-counter');
     const syncEdit = () => { if (ec) ec.textContent = [...ef.rental_skill.value].length + ' / ' + skillLimit; };
-    ef.rental_skill.addEventListener('input', syncEdit);
+    if (firstBind) ef.rental_skill.addEventListener('input', syncEdit);
     syncEdit();
     ef.onsubmit = (e) => {
       e.preventDefault();
@@ -1253,6 +1280,12 @@ function escapeHtml(s) {
 document.addEventListener('visibilitychange', () => {
   document.body.classList.toggle('tab-hidden', document.hidden);
   if (!document.hidden && feed) { feed.catchingUp = true; syncRoom(feed); }
+});
+app.addEventListener('compositionstart', e => { composingField = e.target; });
+app.addEventListener('compositionend', () => {
+  composingField = null;
+  // 確定した文字が入力欄へ反映されてから、保留した更新を描く。
+  setTimeout(() => { if (state.room && $('#room-grid')) renderRoomView(state.room); });
 });
 window.addEventListener('hashchange', route);
 window.addEventListener('pagehide', stopUpdates);
