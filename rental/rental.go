@@ -53,15 +53,9 @@ func NewManager(cfg model.Config, apiKey string, dataDir string) *Manager {
 		host = "127.0.0.1"
 	}
 	wsURL := "ws://" + net.JoinHostPort(host, strconv.Itoa(cfg.Server.WebSocket.Port)) + "/ws"
-	budget, err := NewBudget(dataDir)
-	if err != nil {
-		slog.Error("レンタル利用量の読み込みに失敗しました", "error", err)
-		budget = NewBudgetInMemory()
-		budget.failed = true
-	}
 	m := &Manager{
 		wsURL:   wsURL,
-		budget:  budget,
+		budget:  NewBudget(dataDir),
 		workers: map[*room.Seat]*worker{},
 	}
 	if apiKey != "" {
@@ -81,8 +75,8 @@ func (m *Manager) Available() (bool, string) {
 	if m.budget.DailyCap() <= 0 {
 		return false, "レンタルAIは現在停止中です"
 	}
-	if m.budget.DailyExceeded() {
-		return false, "本日のレンタルAIの利用上限に達しました"
+	if reason := m.budget.StopReason(); reason != "" {
+		return false, reason
 	}
 	m.mu.Lock()
 	full := len(m.workers) >= maxWorkers

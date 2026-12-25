@@ -76,9 +76,14 @@ func rentalErrorMessage(err error) string {
 	if errors.Is(err, errBudget) {
 		return "レンタルAIの利用上限に達しました。"
 	}
+	if errors.Is(err, errStorage) {
+		return "レンタルAIの利用量を記録できないため、応答を停止しています。管理者が保存先を確認してください。"
+	}
 	return "AIの応答を確認できませんでした。時間をおいて再試行してください。"
 }
 
 var errBudget = errors.New("レンタルAIの利用上限に達しました")
+
+var errStorage = errors.New("レンタル利用量を記録できません")
 
 var errPromptTooLarge = errors.New("AIへの入力が上限を超えています")
