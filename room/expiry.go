@@ -2,6 +2,7 @@ package room
 
 import (
 	"log/slog"
+	"sort"
 	"time"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
@@ -14,6 +15,7 @@ const (
 	sessionIdleTTL        = 24 * time.Hour
 	defaultSweepInterval  = 30 * time.Second
 	maxActiveRooms        = 100
+	maxSessions           = 10000
 	maxSubscribersPerRoom = 100
 
 	adviceWindow     = time.Minute
@@ -94,6 +96,12 @@ func (m *Manager) closeRoomLocked(r *Room, reason string) {
 	m.closeSubscribersLocked(r)
 }
 
+// releaseGameLocked は終了した試合のゲームと接続を手放す。記録は30日残るため。r.mu 保持中に呼ぶ。
+func (m *Manager) releaseGameLocked(r *Room) {
+	r.game = nil
+	m.releaseSeatsLocked(r)
+}
+
 // releaseSeatsLocked は招待トークンと接続を破棄する。r.mu 保持中に呼ぶ。
 func (m *Manager) releaseSeatsLocked(r *Room) {
 	for _, seat := range r.Seats {
@@ -119,10 +127,8 @@ func (m *Manager) activeRoomsLocked() int {
 	return n
 }
 
-// pruneSessions はどの部屋にも属さず使われていないセッションを破棄する。
-func (m *Manager) pruneSessions() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// memberIDsLocked は m.mu 保持中に呼ぶ。
+func (m *Manager) memberIDsLocked() map[string]bool {
 	members := map[string]bool{}
 	for _, r := range m.rooms {
 		r.mu.Lock()
@@ -131,11 +137,34 @@ func (m *Manager) pruneSessions() {
 		}
 		r.mu.Unlock()
 	}
+	return members
+}
+
+// pruneSessions はどの部屋にも属さず使われていないセッションを破棄する。
+func (m *Manager) pruneSessions() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	members := m.memberIDsLocked()
 	now := m.clock()
 	for token, s := range m.sessions {
 		if !members[s.UserID] && now.Sub(s.lastSeen) >= sessionIdleTTL {
 			delete(m.sessions, token)
 		}
+	}
+}
+
+// evictSessionLocked はCookieなしの大量アクセスで増え続けないよう、部屋に属さない古いものから1割を破棄する。m.mu 保持中に呼ぶ。
+func (m *Manager) evictSessionLocked() {
+	members := m.memberIDsLocked()
+	idle := make([]*Session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		if !members[s.UserID] {
+			idle = append(idle, s)
+		}
+	}
+	sort.Slice(idle, func(i, j int) bool { return idle[i].lastSeen.Before(idle[j].lastSeen) })
+	for _, s := range idle[:min(len(idle), maxSessions/10)] {
+		delete(m.sessions, s.Token)
 	}
 }
 
