@@ -3,9 +3,12 @@ package matchmaking
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
+	"os"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
@@ -97,8 +100,13 @@ func NewMatchOptimizer(config model.Config) (*MatchOptimizer, error) {
 	st := store.NewFileMatchOptimizerStore(config.Matching.OutputPath)
 	data, err := st.Load()
 	if err != nil {
-		slog.Warn("マッチオプティマイザの読み込みに失敗しました", "error", err)
-		return NewMatchOptimizerFromConfig(config)
+		// 履歴なしのときだけ新規作成する。それ以外の読み込み失敗は
+		// 既存履歴の上書き喪失を防ぐため起動エラーにする。
+		if errors.Is(err, os.ErrNotExist) {
+			return NewMatchOptimizerFromConfig(config)
+		}
+		slog.Error("マッチオプティマイザの読み込みに失敗しました", "error", err)
+		return nil, err
 	}
 	var mo MatchOptimizer
 	if err := json.Unmarshal(data, &mo); err != nil {
@@ -106,8 +114,52 @@ func NewMatchOptimizer(config model.Config) (*MatchOptimizer, error) {
 		return nil, err
 	}
 	mo.store = st
-	mo.save()
+	if err := mo.validateConfig(config); err != nil {
+		// 呼び出し元は原因を含まないエラーに置き換えるため、差分はここで出力する
+		slog.Error("マッチオプティマイザの検証に失敗しました", "error", err)
+		return nil, err
+	}
+	if err := mo.save(); err != nil {
+		slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)
+	}
 	return &mo, nil
+}
+
+// validateConfig は保存済み対戦表を現在の設定と照合する。
+// 不一致の場合は全項目の差分を示してエラーにし、履歴の暗黙の上書きを防ぐ。
+func (mo *MatchOptimizer) validateConfig(config model.Config) error {
+	roles, err := model.RolesFromConfig(config)
+	if err != nil {
+		return err
+	}
+	var diffs []string
+	if mo.TeamCount != config.Matching.TeamCount {
+		diffs = append(diffs, fmt.Sprintf("team_count: 履歴=%d 設定=%d", mo.TeamCount, config.Matching.TeamCount))
+	}
+	if mo.GameCount != config.Matching.GameCount {
+		diffs = append(diffs, fmt.Sprintf("game_count: 履歴=%d 設定=%d", mo.GameCount, config.Matching.GameCount))
+	}
+	if mo.InfiniteLoop != config.Matching.InfiniteLoop {
+		diffs = append(diffs, fmt.Sprintf("infinite_loop: 履歴=%t 設定=%t", mo.InfiniteLoop, config.Matching.InfiniteLoop))
+	}
+	// 0人の役職と欠落は同一視する
+	roleSet := make(map[model.Role]bool)
+	for role := range mo.RoleNumMap {
+		roleSet[role] = true
+	}
+	for role := range roles {
+		roleSet[role] = true
+	}
+	for role := range roleSet {
+		if mo.RoleNumMap[role] != roles[role] {
+			diffs = append(diffs, fmt.Sprintf("role_num_map[%s]: 履歴=%d 設定=%d", role.String(), mo.RoleNumMap[role], roles[role]))
+		}
+	}
+	if len(diffs) > 0 {
+		sort.Strings(diffs)
+		return fmt.Errorf("保存済みの対戦表と設定が一致しません（%s）。matching.output_path を変更するか、既存の履歴ファイルを移動してください", strings.Join(diffs, ", "))
+	}
+	return nil
 }
 
 func NewMatchOptimizerFromConfig(config model.Config) (*MatchOptimizer, error) {
@@ -124,7 +176,9 @@ func NewMatchOptimizerFromConfig(config model.Config) (*MatchOptimizer, error) {
 		RoleNumMap:   roles,
 		IdxTeamMap:   map[int]string{},
 	}
-	mo.initialize()
+	if err := mo.initialize(); err != nil {
+		return nil, err
+	}
 	return mo, nil
 }
 
@@ -167,7 +221,9 @@ func (mo *MatchOptimizer) UpdateTeam(team string) {
 	}
 	mo.IdxTeamMap[idx] = team
 	slog.Info("チームを追加しました", "team", team, "idx", idx)
-	mo.save()
+	if err := mo.save(); err != nil {
+		slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)
+	}
 }
 
 func (mo *MatchOptimizer) initialize() error {
@@ -208,7 +264,9 @@ func (mo *MatchOptimizer) append() error {
 			}
 			mo.ScheduledMatches = append(mo.ScheduledMatches, mw)
 		}
-		mo.save()
+		if err := mo.save(); err != nil {
+			slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)
+		}
 		slog.Info("最良の解を採用します", "bestDeviation", bestDeviation)
 		return nil
 	}
@@ -227,7 +285,9 @@ func (mo *MatchOptimizer) SetMatchEnd(match map[model.Role][]string) {
 
 			mo.EndedMatches = append(mo.EndedMatches, idxMatch)
 			slog.Info("マッチ履歴を追加しました", "length", len(mo.EndedMatches))
-			mo.save()
+			if err := mo.save(); err != nil {
+				slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)
+			}
 			return
 		}
 	}
@@ -243,7 +303,9 @@ func (mo *MatchOptimizer) SetMatchWeight(match map[model.Role][]string, weight f
 		if scheduledMatch.Equal(model.MatchWeight{RoleIdxs: idxMatch}) {
 			mo.ScheduledMatches[i].Weight = weight
 			slog.Info("スケジュールされたマッチの重みを設定しました", "weight", weight)
-			mo.save()
+			if err := mo.save(); err != nil {
+				slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)
+			}
 			return
 		}
 	}

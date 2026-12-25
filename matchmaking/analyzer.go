@@ -185,16 +185,49 @@ func Reduction(src model.Config, dst model.Config) {
 	}
 	dstMo.store = store.NewFileMatchOptimizerStore(dst.Matching.OutputPath)
 
+	// インデックスは接続順で決まるため、チーム名集合が一致しないと対応が取れない
+	dstIdxByTeam := make(map[string]int, len(dstMo.IdxTeamMap))
+	for idx, team := range dstMo.IdxTeamMap {
+		dstIdxByTeam[team] = idx
+	}
+	if len(dstIdxByTeam) != len(srcMo.IdxTeamMap) {
+		slog.Error("縮約元と縮約先のチーム名が一致しないため、縮約を中止します", "src", srcMo.IdxTeamMap, "dst", dstMo.IdxTeamMap)
+		return
+	}
+	for _, team := range srcMo.IdxTeamMap {
+		if _, exists := dstIdxByTeam[team]; !exists {
+			slog.Error("縮約元と縮約先のチーム名が一致しないため、縮約を中止します", "src", srcMo.IdxTeamMap, "dst", dstMo.IdxTeamMap)
+			return
+		}
+	}
+
 	for _, srcMatch := range srcMo.EndedMatches {
+		// 縮約元のインデックスをチーム名経由で縮約先のインデックスへ変換する
+		converted := make(map[model.Role][]int, len(srcMatch))
+		for role, idxs := range srcMatch {
+			dstIdxs := make([]int, len(idxs))
+			for i, idx := range idxs {
+				// 未登録のインデックスが 0 番のチームに化けないよう、どの予定とも一致しない -1 にする
+				dstIdxs[i] = -1
+				if team, exists := srcMo.IdxTeamMap[idx]; exists {
+					dstIdxs[i] = dstIdxByTeam[team]
+				}
+			}
+			converted[role] = dstIdxs
+		}
 		for i, dstMatch := range dstMo.ScheduledMatches {
-			if dstMatch.Equal(model.MatchWeight{RoleIdxs: srcMatch}) {
+			if dstMatch.Equal(model.MatchWeight{RoleIdxs: converted}) {
 				dstMo.ScheduledMatches = append(dstMo.ScheduledMatches[:i], dstMo.ScheduledMatches[i+1:]...)
-				slog.Info("重複したマッチを削除しました", "match", srcMatch)
+				slog.Info("重複したマッチを削除しました", "match", converted)
+				// 終了1件につき予定を1件だけ削除する
+				break
 			}
 		}
 	}
 
-	dstMo.save()
+	if err := dstMo.save(); err != nil {
+		slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)
+	}
 	Analyzer(dst)
 }
 

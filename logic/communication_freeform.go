@@ -14,6 +14,8 @@ type TalkSubmission struct {
 	Agent *model.Agent
 	Text  string
 	Time  time.Time
+	// 切断も発言と同じチャネルで渡し、切断直前の発言が先に処理される順序を保つ
+	Disconnected bool
 }
 
 func (s *CommunicationSession) runFreeform() {
@@ -24,7 +26,11 @@ func (s *CommunicationSession) runFreeform() {
 	defer cancel()
 
 	var wg sync.WaitGroup
-	var mu sync.Mutex
+
+	turnMap := make(map[model.Agent]int)
+	for _, agent := range s.agents {
+		turnMap[*agent] = 0
+	}
 
 	for _, agent := range s.agents {
 		wg.Add(1)
@@ -34,19 +40,16 @@ func (s *CommunicationSession) runFreeform() {
 		}(agent)
 	}
 
-	turnMap := make(map[model.Agent]int)
-	for _, agent := range s.agents {
-		turnMap[*agent] = 0
-	}
-
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		for {
 			select {
 			case submission := <-talkChannel:
-				mu.Lock()
-				if s.validateSubmission(submission) {
+				if submission.Disconnected {
+					// HasError を書くのは配信goroutineだけにし、*agent の読み取りとの競合を防ぐ
+					submission.Agent.HasError = true
+				} else if !submission.Agent.HasError && s.validateSubmission(submission) {
 					turn := turnMap[*submission.Agent]
 					turnMap[*submission.Agent]++
 
@@ -56,15 +59,12 @@ func (s *CommunicationSession) runFreeform() {
 					s.logTalk(talk)
 					s.game.obs.OnFreeformTalk(s.game.id, submission.Agent.View(), s.request, talk.View())
 				}
-				if s.allAgentsDone() {
-					slog.Info("全エージェントの発言が終了したため、早期終了します", "id", s.game.id)
-					cancel()
-					mu.Unlock()
-					return
-				}
-				mu.Unlock()
-
 			case <-ctx.Done():
+				return
+			}
+			if s.allAgentsDone() {
+				slog.Info("全エージェントの発言が終了したため、早期終了します", "id", s.game.id)
+				cancel()
 				return
 			}
 		}
@@ -73,8 +73,14 @@ func (s *CommunicationSession) runFreeform() {
 	wg.Wait()
 	slog.Info("グループチャット方式の通信を終了します", "id", s.game.id, "totalTalks", s.idx)
 
-	// フェーズ終了後、チャネルに残った未処理メッセージを破棄
+	// フェーズ終了後、チャネルに残った未処理メッセージを破棄。
+	// ctx終了と同時の切断を取りこぼさないよう、ここで確実に HasError を立てる。
 	for _, agent := range s.agents {
+		select {
+		case <-agent.Done():
+			agent.HasError = true
+		default:
+		}
 		agent.DrainMessages()
 	}
 
@@ -144,15 +150,11 @@ func (s *CommunicationSession) validateSubmission(submission *TalkSubmission) bo
 }
 
 func (s *CommunicationSession) listenForTalks(ctx context.Context, agent *model.Agent, talkChannel chan<- *TalkSubmission) {
+	// String() は値レシーバで HasError も読むため、配信goroutineと競合しないよう名前だけを使う
+	name := agent.GameName
 	for {
 		select {
 		case msg := <-agent.ReadChannel():
-			if msg.Err != nil {
-				slog.Warn("エージェントの接続でエラーが発生したためリスンを終了します", "id", s.game.id, "agent", agent.String(), "error", msg.Err)
-				agent.HasError = true
-				return
-			}
-
 			text := strings.TrimSpace(string(msg.Data))
 			if text == "" {
 				continue
@@ -166,15 +168,27 @@ func (s *CommunicationSession) listenForTalks(ctx context.Context, agent *model.
 
 			select {
 			case talkChannel <- submission:
-				slog.Info("トークを受信しました", "id", s.game.id, "agent", agent.String(), "text", text)
+				slog.Info("トークを受信しました", "id", s.game.id, "agent", name, "text", text)
 			case <-ctx.Done():
 				return
 			}
 
 			if text == model.T_OVER {
-				slog.Info("エージェントがOverを送信しました", "id", s.game.id, "agent", agent.String())
+				slog.Info("エージェントがOverを送信しました", "id", s.game.id, "agent", name)
 				return
 			}
+
+		case <-agent.Done():
+			// 切断前に届いていた発言を先に処理する
+			if len(agent.ReadChannel()) > 0 {
+				continue
+			}
+			slog.Warn("エージェントの接続が切断されたためリスンを終了します", "id", s.game.id, "agent", name, "error", agent.TerminalError())
+			select {
+			case talkChannel <- &TalkSubmission{Agent: agent, Disconnected: true}:
+			case <-ctx.Done():
+			}
+			return
 
 		case <-ctx.Done():
 			return
