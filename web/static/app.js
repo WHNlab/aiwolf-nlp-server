@@ -1,6 +1,6 @@
 import { stageHtml } from './tabletop.js?v=__ASSET_VERSION__';
 import { HistoryDrawer } from './history.js?v=__ASSET_VERSION__';
-import { REPLAYABLE_STATUS, isHiddenControlEvent, visibleTimeline, projectRoom, phaseAt, bannerText, replayDelayFor } from './replay.js?v=__ASSET_VERSION__';
+import { REPLAYABLE_STATUS, isHiddenControlEvent, visibleTimeline, projectRoom, phaseAt, bannerText, replayDelayFor, carryPosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
 
 // AI人狼バトル！ SPA — ルーム作成・待機・観戦・自分のAI視点
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -920,11 +920,19 @@ function renderMatch(data, hasNewEvents = false, previousRoom = null) {
     app.onclick = handleMatchClick;
   }
   const ui = matchUI;
-  ui.timeline = visibleTimeline(state.events);
-  ui.total = ui.timeline.length;
-  // 終了試合は履歴を時間進行で再生する。途中から見た場合は自動で最初から流す。
+  const timeline = visibleTimeline(state.events);
+  ui.pos = carryPosition(ui.timeline, ui.pos, timeline);
+  ui.timeline = timeline;
+  ui.total = timeline.length;
+  // 終了試合を開いた場合は最初から自動再生し、観戦中に終わった場合は末尾へ進める。
   const replayable = REPLAYABLE_STATUS.includes(data.status);
-  if (ui.pos > ui.total) ui.pos = ui.total;
+  if (endedWhileWatching(ui.status, data.status)) {
+    clearTimeout(ui.liveTimer);
+    ui.liveTimer = null;
+    ui.mode = 'replay';
+    ui.pos = ui.total;
+    ui.replay.started = true;
+  }
   const events = ui.timeline.slice(0, Math.min(ui.pos, ui.total));
   ui.viewEvents = events;
   // 再生中はカーソル位置の部屋状態を合成し、最後まで来たら実データ（勝敗・役職）を見せる。
