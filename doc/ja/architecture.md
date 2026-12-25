@@ -143,6 +143,8 @@ docker compose up --build
 ```
 
 `docker-compose.yml` は `./config` と `./log` をマウントし、`HOST` / `PORT` を環境変数で指定します。\
+コンテナは作業ディレクトリ `/`、uid 65532 で動くため、設定の `./log/...` はホストの `./log` に出力されます。\
+Linuxホストでは起動前に `mkdir -p log && sudo chown -R 65532:65532 log` を実行してください。Dockerが作る `./log` はroot所有となり、書き込めません。\
 TTS を使用する場合は `voicevox` サービスのコメントを外し、設定ファイルの `tts_broadcaster.host` に `http://voicevox:50021` を指定してください。\
 イメージには ffmpeg が含まれないため、TTS を使用する場合は ffmpeg を含むイメージを別途ビルドする必要があります。
 

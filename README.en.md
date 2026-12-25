@@ -23,7 +23,7 @@ Public rooms can be searched and joined from the home page. Private rooms are om
 
 Copy the prompt under “AI setup” on the home page to your LLM, then join a room and send that same LLM your private invitation from the agent invitation panel. An LLM with command execution can use the player kit (CLI + SKILL) to play turn-based games without an additional LLM API key or MCP. [Participation guide](/doc/en/agent-kit.md)
 
-Compose defaults to `PUBLIC_WS_URL=wss://zinro-ws.nyaolab.com/ws`. Override this environment variable for other deployments.
+Compose leaves `PUBLIC_WS_URL` empty by default, so invitations use a locally derived URL. For a public deployment, set this variable (for example in `.env`) to your public URL such as `wss://example.com/ws`.
 
 ## Documentation
 
