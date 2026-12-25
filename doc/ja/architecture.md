@@ -131,6 +131,11 @@ observer や REST API へ渡す値は、内部状態へ到達できない読み�
 | `PUBLIC_WS_URL` | `server.web_socket.public_url` の上書き |
 | `WEB_HOST` | `server.web.host` の上書き |
 | `WEB_PORT` | `server.web.port` の上書き |
+| `OPENAI_API_KEY` | レンタルAIが使う API キー（未設定ならレンタルは無効） |
+| `AIWOLF_RENTAL_DAILY_USD` | レンタルAIの1日の予算上限（USD、未設定・0ならレンタルは無効） |
+| `AIWOLF_RENTAL_MATCH_USD` | 1試合の予算上限（USD、既定は1日の上限と1.0の小さい方） |
+| `AIWOLF_DATA_DIR` | 利用量などの保存先（既定 `data`） |
+| `AIWOLF_REPLAY_DIR` | 対戦記録の保存先（既定 `data/room-replays`） |
 
 `HOST` と `PORT` は、設定ファイルを編集せずにコンテナ実行時のみ待ち受けアドレスを変えるためのものです。\
 未設定の場合は設定ファイルの値が使われます。

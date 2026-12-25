@@ -7,6 +7,11 @@
 リリースされたバイナリを実行する場合は `./.env` を、リポジトリから直接実行する場合は `./config/.env` を読み込みます。
 
 - `SECRET_KEY`: 設定ファイルの `server.authentication.enable` が `true` の場合にトークン検証時の秘密鍵（32バイト以上）
+- `OPENAI_API_KEY`: レンタルAIが使う OpenAI API キー。未設定ならレンタルAIは無効
+- `AIWOLF_RENTAL_DAILY_USD`: レンタルAIの1日の予算上限（USD）。レンタルAIを使う場合は必須で、未設定または0なら無効
+- `AIWOLF_RENTAL_MATCH_USD`: 1試合の予算上限（USD）。未設定または0なら、1日の上限と1.0の小さい方。1日の上限より大きい値は1日の上限になる
+- `AIWOLF_DATA_DIR`: レンタルAIの利用量などの保存先（既定 `data`、Docker イメージでは `/data`）
+- `AIWOLF_REPLAY_DIR`: 対戦記録の保存先（既定 `data/room-replays`、Docker イメージでは `/data/room-replays`）
 
 ### 設定の上書き
 
@@ -20,6 +25,8 @@
 - `PUBLIC_WS_URL`: `server.web_socket.public_url` の上書き
 
 ## server (サーバ設定)
+
+起動時に設定を検証し、未知のキーや不正な値がある場合は起動しません。
 
 - `allowed_origins`: 同一ホスト以外でブラウザからの接続と読み取りを許す Origin の一覧（`scheme://host[:port]`。`*` は指定できません）。既定は空。詳細は [REST API について](/doc/ja/api.md) を参照してください。
 
@@ -58,7 +65,7 @@ Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/game
 - `response`: エージェントのヘルスチェックのタイムアウト時間
 - `acceptable`: サーバ側での猶予時間
 
-- `max_continue_error_ratio`: ゲームを継続するエラーエージェントの最大割合
+- `max_continue_error_ratio`: ゲームを継続するエラーエージェントの最大割合（0以上1以下）。人数との積を切り上げた値（最低1）に達すると打ち切ります
 
 ## game (ゲーム設定)
 
@@ -83,7 +90,9 @@ Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/game
 - `count_in_word`: 単語数でカウントするかどうか
 - `count_spaces`: 文字数でカウントする際に空白を含めるかどうか
 - `per_talk`: 1回のトークあたりの最大文字数 制限無しの場合は-1
-- `mention_length`: 1回のトークあたりのメンションを含む場合の追加文字数
+- `mention_length`: 1回のトークあたりのメンションを含む場合の追加文字数 無効の場合は-1
+
+`per_talk` `mention_length` `per_agent` `base_length` は省略すると-1（無制限・無効）になります。
 - `per_agent`: 1日あたりの1エージェントの最大文字数 制限無しの場合は-1
 - `base_length`: 1日あたりの1エージェントの最大文字数に含まない最低文字数 制限無しの場合は-1
 
@@ -97,12 +106,12 @@ Webでは人数だけを差し替えて5人・9人・13人のルームを作る�
 
 ### vote (追放フェーズの設定)
 
-- `max_count`: 1位タイの場合の最大再投票回数
+- `max_count`: 1位タイの場合の最大再投票回数（1以上）
 - `allow_self_vote`: 自己投票を許可するか
 
 ### attack_vote (襲撃フェーズの設定)
 
-- `max_count`: 1位タイの場合の最大再投票回数
+- `max_count`: 1位タイの場合の最大再投票回数（1以上）
 - `allow_self_vote`: 自己投票を許可するか
 - `allow_no_target`: 襲撃なしの日を許可するか
 
