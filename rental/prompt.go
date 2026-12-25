@@ -2,7 +2,6 @@ package rental
 
 import (
 	"encoding/json"
-	"fmt"
 )
 
 // developerText は運営が固定するルール。カスタムSKILLや他AIの発言は
@@ -61,21 +60,25 @@ type talkLine struct {
 }
 
 const (
-	// maxPromptBytes はuser JSONの上限。古い会話から順に削る。
+	// maxPromptBytes はuser JSONの上限。超える場合は送信しない。
 	maxPromptBytes = 24 * 1024
 	// maxHistoryLines はLLMに渡す発言履歴の上限。
 	maxHistoryLines = 60
 )
 
+// adviceRange は入力に含めた助言の通し番号の範囲。
+type adviceRange struct{ from, to int }
+
 // buildPrompt は席専用の入力JSONを組み立てる。
 // APIキー・招待トークン・キーフレーズ・他席のSKILLは含めない。
-func buildPrompt(w *worker, request string) []reqMessage {
+func buildPrompt(w *worker, request string) ([]reqMessage, adviceRange, error) {
 	w.mu.Lock()
 	info := w.info
 	setting := w.setting
 	talks := append([]talkIn{}, w.talks...)
 	whispers := append([]talkIn{}, w.whispers...)
 	skill := w.skill
+	advice := append([]pendingAdvice{}, w.advice...)
 	w.mu.Unlock()
 
 	myName := agentName(info.Agent)
@@ -94,7 +97,9 @@ func buildPrompt(w *worker, request string) []reqMessage {
 		RemainCount:   info.RemainCount,
 		RemainLength:  info.RemainLength,
 		RemainSkip:    info.RemainSkip,
-		OwnerAdvice:   info.OwnerMessages,
+	}
+	for _, a := range advice {
+		in.OwnerAdvice = append(in.OwnerAdvice, a.text)
 	}
 	if r, ok := info.RoleMap[myName]; ok {
 		in.MyRole = r
@@ -114,18 +119,47 @@ func buildPrompt(w *worker, request string) []reqMessage {
 	in.RecentTalks = trimTalks(talks)
 	in.RecentWhispers = trimTalks(whispers)
 
-	data, err := json.Marshal(in)
+	data, err := marshalWithin(&in)
 	if err != nil {
-		data = []byte(fmt.Sprintf("%q", request))
+		return nil, adviceRange{}, err
 	}
-	// 上限を超える場合は古い履歴から削る。
-	for len(data) > maxPromptBytes && len(in.RecentTalks) > 10 {
-		in.RecentTalks = in.RecentTalks[10:]
-		data, _ = json.Marshal(in)
+	var sent adviceRange
+	if n := len(in.OwnerAdvice); n > 0 {
+		sent = adviceRange{from: advice[len(advice)-n].seq, to: advice[len(advice)-1].seq}
 	}
 	return []reqMessage{
 		{Role: "developer", Content: developerText},
 		{Role: "user", Content: string(data)},
+	}, sent, nil
+}
+
+// marshalWithin は上限に収まるまで可変項目を重要度の低い順・古い順に削る。
+func marshalWithin(in *promptInput) ([]byte, error) {
+	for {
+		data, err := json.Marshal(in)
+		if err != nil || len(data) <= maxPromptBytes {
+			return data, err
+		}
+		switch {
+		case len(in.RecentTalks) > 10:
+			in.RecentTalks = in.RecentTalks[1:]
+		case len(in.RecentWhispers) > 10:
+			in.RecentWhispers = in.RecentWhispers[1:]
+		case len(in.AttackVoteList) > 0:
+			in.AttackVoteList = nil
+		case len(in.VoteList) > 0:
+			in.VoteList = nil
+		case len(in.RecentTalks) > 0:
+			in.RecentTalks = in.RecentTalks[1:]
+		case len(in.RecentWhispers) > 0:
+			in.RecentWhispers = in.RecentWhispers[1:]
+		case len(in.OwnerAdvice) > 0:
+			in.OwnerAdvice = in.OwnerAdvice[1:]
+		case in.CustomStyle != "":
+			in.CustomStyle = ""
+		default:
+			return nil, errPromptTooLarge
+		}
 	}
 }
 

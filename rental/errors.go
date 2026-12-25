@@ -79,3 +79,5 @@ func rentalErrorMessage(err error) string {
 }
 
 var errBudget = errors.New("レンタルAIの利用上限に達しました")
+
+var errPromptTooLarge = errors.New("AIへの入力が上限を超えています")

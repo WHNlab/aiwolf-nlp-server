@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
@@ -22,6 +24,9 @@ const (
 	apiCallTimeout = 15 * time.Second
 	// actionSafetyMargin はゲームのaction期限より手前で応答を諦める余白。
 	actionSafetyMargin = 3 * time.Second
+	// 未処理の助言の上限。超えた分は古いものから捨てる。
+	maxPendingAdvice      = 10
+	maxPendingAdviceRunes = 4000
 	// dialTimeout は内部WS接続の上限。
 	dialTimeout = 10 * time.Second
 )
@@ -125,6 +130,37 @@ type worker struct {
 	info     infoIn // 直近のinfo
 	talks    []talkIn
 	whispers []talkIn
+	// サーバは全パケットで受信箱を空にするため、AIが読むまでここに保持する。
+	advice    []pendingAdvice
+	adviceSeq int
+}
+
+type pendingAdvice struct {
+	seq  int
+	text string
+}
+
+// addAdviceLocked は w.mu 保持中に呼ぶ。
+func (w *worker) addAdviceLocked(text string) {
+	w.adviceSeq++
+	w.advice = append(w.advice, pendingAdvice{seq: w.adviceSeq, text: text})
+	total := 0
+	for _, a := range w.advice {
+		total += utf8.RuneCountInString(a.text)
+	}
+	for len(w.advice) > 0 && (len(w.advice) > maxPendingAdvice || total > maxPendingAdviceRunes) {
+		total -= utf8.RuneCountInString(w.advice[0].text)
+		w.advice = w.advice[1:]
+	}
+}
+
+// consumeAdvice はAIに渡した範囲だけを消す。生成中に届いた分は残る。
+func (w *worker) consumeAdvice(sent adviceRange) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.advice = slices.DeleteFunc(w.advice, func(a pendingAdvice) bool {
+		return a.seq >= sent.from && a.seq <= sent.to
+	})
 }
 
 func newWorker(m *Manager, r *room.Room, seat *room.Seat, name, skill, token string, onState func(state, msg string)) *worker {
@@ -259,6 +295,10 @@ func (w *worker) handle(p *packetIn) {
 	}
 	if p.Info != nil {
 		w.info = *p.Info
+		for _, message := range p.Info.OwnerMessages {
+			w.addAdviceLocked(message)
+		}
+		w.info.OwnerMessages = nil
 	}
 	if len(p.TalkHistory) > 0 {
 		w.talks = append(w.talks, p.TalkHistory...)
@@ -342,7 +382,15 @@ func (w *worker) act(request string) {
 			if request == "ATTACK" && setting.AttackVote.AllowNoTarget {
 				candidates = append(candidates, "None")
 			}
-			out, err = w.mgr.client.generate(w.ctx, buildPrompt(w, request), schemaFor(request, candidates), deadline, w.reserveCall)
+			var input []reqMessage
+			var sent adviceRange
+			input, sent, err = buildPrompt(w, request)
+			if err == nil {
+				out, err = w.mgr.client.generate(w.ctx, input, schemaFor(request, candidates), deadline, w.reserveCall)
+			}
+			if err == nil {
+				w.consumeAdvice(sent)
+			}
 		}
 		if w.ctx.Err() != nil {
 			return
@@ -399,13 +447,13 @@ func (w *worker) act(request string) {
 }
 
 // reserveCall は再試行も含めて席ごとの回数と共有予算を消費する。
-func (w *worker) reserveCall() (func(usage), error) {
+func (w *worker) reserveCall(cost float64) (func(usage), error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.calls >= maxCallsPerSeat {
 		return nil, errBudget
 	}
-	settle, err := w.mgr.budget.Reserve(w.room.ID)
+	settle, err := w.mgr.budget.Reserve(w.room.ID, cost)
 	if err != nil {
 		return nil, err
 	}
