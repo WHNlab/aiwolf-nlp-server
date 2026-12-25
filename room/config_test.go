@@ -49,3 +49,27 @@ func TestPublicWSURLDefaultsToEmpty(t *testing.T) {
 		t.Error("example.envが公開WS URLを設定しています")
 	}
 }
+
+// VOICEVOXとffmpegが無い既定の環境でエラーを出さないため、配布設定のTTSは無効にする。
+func TestDistributedConfigsDisableTTS(t *testing.T) {
+	paths, err := filepath.Glob("../config/*.yml")
+	if err != nil || len(paths) == 0 {
+		t.Fatal("設定ファイルがありません", err)
+	}
+	for _, path := range paths {
+		cfg, err := model.LoadFromPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.TTSBroadcaster.Enable {
+			t.Errorf("%s: TTSが有効です", path)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "github.com/aiwolfdial/aiwolf-nlp-server/blob/") {
+			t.Errorf("%s: 文書リンクが派生元を指しています", path)
+		}
+	}
+}
