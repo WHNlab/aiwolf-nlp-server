@@ -35,7 +35,7 @@ func (s *Server) registerAPI(router *gin.Engine) {
 	}
 	games := api.Group("/games")
 	if s.config.Server.Authentication.Enable {
-		games.Use(receiverAuthMiddleware())
+		games.Use(s.receiverAuthMiddleware())
 	}
 	games.GET("", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"games": s.manager.ListGames()})

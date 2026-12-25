@@ -5,6 +5,7 @@ services:
       args:
         VERSION: docker
     image: aiwolf-nlp-server:local
+    stop_grace_period: 10m
     ports:
       - "8080:8080"
       - "8081:8081"

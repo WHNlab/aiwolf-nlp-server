@@ -68,7 +68,8 @@ Game events are recorded into the room history via a dedicated recorder (`room/g
 5. Once the required number of agents has gathered, `GameManager` creates a `logic.Game` and runs it in a dedicated goroutine.
 6. When the game finishes, it is removed from the registry and the connections are closed.
 
-Upon receiving `SIGTERM` / `SIGINT` / `SIGHUP`, the server stops accepting new connections and exits after all games in progress have finished.
+Upon receiving `SIGTERM` / `SIGINT` / `SIGHUP`, the server stops accepting new connections and room creation, joining, and starting.
+It waits for all waiting-room and room games in progress to finish (for rooms, including saving the replay), then stops the rental AI and the HTTP servers.
 During this period, `GET /api/v1/readyz` returns `503`.
 
 ## Matching
@@ -123,7 +124,7 @@ The following can be specified in `.env` or in the process environment.
 
 | Environment Variable | Purpose |
 | --- | --- |
-| `SECRET_KEY` | The secret key for token verification when `server.authentication.enable` is `true` |
+| `SECRET_KEY` | The secret key for token verification when `server.authentication.enable` is `true` (at least 32 bytes) |
 | `HOST` | Overrides `server.web_socket.host` |
 | `PORT` | Overrides `server.web_socket.port` |
 | `PUBLIC_WS_URL` | Overrides `server.web_socket.public_url` |
@@ -143,6 +144,7 @@ docker compose up --build
 ```
 
 `docker-compose.yml` mounts `./config` and `./log`, and specifies `HOST` / `PORT` through environment variables.
+`stop_grace_period` is set to 10 minutes so that games can finish on shutdown. Games running longer are killed.
 The container runs in `/` as uid 65532, so the `./log/...` paths in the configuration are written to `./log` on the host.
 On a Linux host, run `mkdir -p log && sudo chown -R 65532:65532 log` before starting. A `./log` created by Docker is owned by root and is not writable.
 To use TTS, uncomment the `voicevox` service and set `tts_broadcaster.host` in the configuration file to `http://voicevox:50021`.

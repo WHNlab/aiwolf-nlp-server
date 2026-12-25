@@ -246,7 +246,7 @@ func jsonError(c *gin.Context, err error) {
 		code = http.StatusUnauthorized
 	case room.ErrNotReady:
 		code = http.StatusConflict
-	case room.ErrRentalUnavailable:
+	case room.ErrRentalUnavailable, room.ErrShuttingDown:
 		code = http.StatusServiceUnavailable
 	}
 	c.JSON(code, gin.H{"error": err.Error()})
