@@ -129,7 +129,9 @@ func TestReservationFollowsInputSize(t *testing.T) {
 		w.mgr.budget.mu.Lock()
 		reserved = append(reserved, w.mgr.budget.spent)
 		w.mgr.budget.mu.Unlock()
-		if got, want := reserved[len(reserved)-1], estimateCost(len(body)); got < want-1e-9 {
+		// 計算式の誤りを見逃さないよう、期待値は estimateCost を使わずに求める。
+		want := float64(len(body))*costPerInputToken + maxOutputTokens*costPerOutputToken
+		if got := reserved[len(reserved)-1]; got < want {
 			t.Errorf("予約額が入力サイズに足りません: %v < %v", got, want)
 		}
 		return speechResponse
