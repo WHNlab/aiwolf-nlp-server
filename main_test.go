@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 )
 
@@ -15,7 +16,12 @@ func TestReductionModeDoesNotNeedDefaultConfig(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "match.yml")
-	config := "matching:\n  team_count: 5\n  game_count: 1\n  output_path: " + filepath.Join(dir, "history.json") + "\n"
+	// 設定の検証が厳しくなっても通るよう、配布設定の出力先だけを差し替える。
+	data, err := os.ReadFile("config/default_5.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := regexp.MustCompile(`(?m)^  output_path: .*$`).ReplaceAllString(string(data), "  output_path: "+filepath.Join(dir, "history.json"))
 	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
