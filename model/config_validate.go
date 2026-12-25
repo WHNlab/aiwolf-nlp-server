@@ -9,14 +9,19 @@ import (
 
 var knownActions = []string{"talk", "whisper", "execution", "divine", "guard", "attack"}
 
+func defaultTalkConfig() TalkConfig {
+	var t TalkConfig
+	t.MaxLength.PerTalk = -1
+	t.MaxLength.MentionLength = -1
+	t.MaxLength.PerAgent = -1
+	t.MaxLength.BaseLength = -1
+	return t
+}
+
 // UnmarshalYAML は書き忘れた文字数制限が「上限0」にならないよう、無制限(-1)を初期値にする。
 func (t *TalkConfig) UnmarshalYAML(unmarshal func(any) error) error {
 	type alias TalkConfig
-	var a alias
-	a.MaxLength.PerTalk = -1
-	a.MaxLength.MentionLength = -1
-	a.MaxLength.PerAgent = -1
-	a.MaxLength.BaseLength = -1
+	a := alias(defaultTalkConfig())
 	if err := unmarshal(&a); err != nil {
 		return err
 	}

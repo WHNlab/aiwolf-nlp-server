@@ -58,6 +58,26 @@ func TestLoadFromPathRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
+func TestOmittedWhisperBlockIsUnlimited(t *testing.T) {
+	data, err := os.ReadFile("../config/default_5.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	start, end := strings.Index(s, "  whisper:\n"), strings.Index(s, "  vote:\n")
+	path := filepath.Join(t.TempDir(), "c.yml")
+	if err := os.WriteFile(path, []byte(s[:start]+s[end:]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Game.Whisper.MaxLength.PerTalk != -1 {
+		t.Fatalf("省略した whisper が無制限になりません: %d", config.Game.Whisper.MaxLength.PerTalk)
+	}
+}
+
 func TestValidateRejectsDuplicateProfileName(t *testing.T) {
 	config, err := LoadFromPath("../config/default_5.yml")
 	if err != nil {

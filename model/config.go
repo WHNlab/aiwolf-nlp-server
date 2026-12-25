@@ -157,6 +157,8 @@ func LoadFromPath(path string) (*Config, error) {
 		return nil, err
 	}
 	var config Config
+	// talk / whisper ごと省略された場合も無制限にする。
+	config.Game.Talk, config.Game.Whisper = defaultTalkConfig(), defaultTalkConfig()
 	if err := yaml.UnmarshalStrict(data, &config); err != nil {
 		slog.Error("設定ファイルのパースに失敗しました", "error", err)
 		return nil, err
