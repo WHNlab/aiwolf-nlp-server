@@ -17,17 +17,23 @@ All responses include `Access-Control-Allow-Origin: *`.
 | `GET /api/v1/games` | Required | List of games in progress (not published when `server.web.enable` is `true`) |
 | `GET /api/v1/games/{id}` | Required | Current state of the specified game (same as above) |
 | `GET /api/v1/games/{id}/events` | Required | Event stream for the specified game (SSE) (same as above) |
-| `GET /realtime/...` | Required | Static delivery of realtime broadcaster logs |
-| `GET /tts/...` | Not required | Static delivery of TTS segments |
+| `GET /realtime/...` | Required | Static delivery of realtime broadcaster logs (not published when `server.web.enable` is `true`) |
+| `GET /tts/...` | Required | Static delivery of TTS segments (same as above) |
 
 Endpoints marked as "Required" demand a token only when `server.authentication.enable` is `true` in the configuration file.
 `/realtime` is exposed only when `realtime_broadcaster.enable` is `true`, and `/tts` only when `tts_broadcaster.enable` is `true`.
+However, when `server.web.enable` is `true`, neither is published because they contain roles and whispers (the files are still written).
+Authentication for `/tts` applies to every request. Segment URLs in the playlist carry no token, so the player must send the `Authorization` header.
 
 ## Authentication
 
 When `server.authentication.enable` is `true`, the spectator endpoints require a RECEIVER token.
 The token is an HMAC-signed JWT using the `SECRET_KEY` environment variable as the secret key, and its claims must include `role: RECEIVER`.
 (The token used when an agent connects to `/ws` is a different one, containing `role: PLAYER` and a `team` claim indicating the team name.)
+
+`SECRET_KEY` must be at least 32 bytes. A server with authentication enabled fails to start when it is unset or shorter.
+Room connections with `room_id` are authenticated by the seat token (plus the internal token for rental AI), so they need no PLAYER token.
+Connections with an invalid PLAYER token or seat token are rejected with `401 Unauthorized` before the WebSocket upgrade.
 
 Pass it in either of the following ways.
 
@@ -88,6 +94,7 @@ Indicates that the process is able to respond. Always returns `200 OK`.
 
 Indicates whether new connections can be accepted.
 While shutting down after receiving `SIGTERM` or similar, it returns `503 Service Unavailable` with `{"status": "draining"}`.
+During this period, `/ws` connections and room creation, joining, starting, and rental AI updates are also rejected with `503 Service Unavailable`.
 
 ```json
 { "status": "ready" }

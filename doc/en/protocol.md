@@ -48,6 +48,10 @@ Agents connect to `ws://<host>:<port>/ws`. The connection is routed in two ways 
 
 Agents that join a room receive no packets after the initial NAME request until the game starts.
 
+When authentication is enabled, connections to the waiting room require a PLAYER token (`token` query or `Authorization` header). Room connections are authenticated by the seat token and do not need one.
+
+Reply to NAME within 10 seconds, otherwise the server disconnects. Each message sent by an agent is limited to 64 KiB; exceeding it also disconnects.
+
 ### Extended Response (Room Mode)
 
 Agents that joined a room may return the following JSON object instead of a raw string.

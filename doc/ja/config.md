@@ -6,7 +6,7 @@
 
 リリースされたバイナリを実行する場合は `./.env` を、リポジトリから直接実行する場合は `./config/.env` を読み込みます。
 
-- `SECRET_KEY`: 設定ファイルの `server.authentication.enable` が `true` の場合にトークン検証時の秘密鍵
+- `SECRET_KEY`: 設定ファイルの `server.authentication.enable` が `true` の場合にトークン検証時の秘密鍵（32バイト以上）
 
 ### 設定の上書き
 
@@ -39,11 +39,13 @@
 
 Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/games` 系エンドポイントは公開されません。
 観戦にはWeb側のルームAPI（`GET /api/v1/rooms/...`）を使います。
+同じ理由で `/realtime` と `/tts` も公開されません。
 
 ### authentication (認証の設定)
 
 - `enable`: トークンによる接続認証を有効にするかどうか
   基本的には `false` で問題ありません。
+  `true` の場合、環境変数 `SECRET_KEY` が未設定または32バイト未満だと起動に失敗します。`room_id` 付きのルーム接続は席トークンで認証します。
 
 ### timeout (タイムアウトの設定)
 
@@ -183,7 +185,8 @@ Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/game
 
 > [!NOTE]
 > リアルタイムブロードキャスターは、ゲームの進行をリアルタイムで配信するための機能です。\
-> [aiwolfdial.github.io/aiwolf-nlp-viewer/realtime](https://aiwolfdial.github.io/aiwolf-nlp-viewer/realtime) で確認できます。
+> [aiwolfdial.github.io/aiwolf-nlp-viewer/realtime](https://aiwolfdial.github.io/aiwolf-nlp-viewer/realtime) で確認できます。\
+> `server.web.enable` が `true` の場合、ファイルは出力しますが `/realtime` では配信しません。
 
 ## tts_broadcaster (TTSブロードキャスターの設定)
 

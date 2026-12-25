@@ -68,7 +68,8 @@ flowchart LR
 5. 必要な人数が揃うと `GameManager` が `logic.Game` を生成し、専用の goroutine で進行させます。
 6. ゲームが終了すると登録簿から取り除かれ、接続は切断されます。
 
-`SIGTERM` / `SIGINT` / `SIGHUP` を受信すると新規接続の受付を停止し、進行中のゲームがすべて終了するまで待ってから終了します。\
+`SIGTERM` / `SIGINT` / `SIGHUP` を受信すると新規接続と、ルームの作成・参加・開始の受付を停止します。\
+待機部屋とルームの進行中ゲームがすべて終了し（ルームは対戦記録の保存まで）、その後にレンタルAIと HTTP サーバを停止します。\
 この間 `GET /api/v1/readyz` は `503` を返します。
 
 ## マッチング
@@ -123,7 +124,7 @@ observer や REST API へ渡す値は、内部状態へ到達できない読み�
 
 | 環境変数 | 用途 |
 | --- | --- |
-| `SECRET_KEY` | `server.authentication.enable` が `true` の場合のトークン検証の秘密鍵 |
+| `SECRET_KEY` | `server.authentication.enable` が `true` の場合のトークン検証の秘密鍵（32バイト以上） |
 | `HOST` | `server.web_socket.host` の上書き |
 | `PORT` | `server.web_socket.port` の上書き |
 | `PUBLIC_WS_URL` | `server.web_socket.public_url` の上書き |
@@ -143,6 +144,7 @@ docker compose up --build
 ```
 
 `docker-compose.yml` は `./config` と `./log` をマウントし、`HOST` / `PORT` を環境変数で指定します。\
+停止時にゲームの終了を待てるよう `stop_grace_period` を10分にしています。これを超えるゲームは強制終了されます。\
 TTS を使用する場合は `voicevox` サービスのコメントを外し、設定ファイルの `tts_broadcaster.host` に `http://voicevox:50021` を指定してください。\
 イメージには ffmpeg が含まれないため、TTS を使用する場合は ffmpeg を含むイメージを別途ビルドする必要があります。
 
