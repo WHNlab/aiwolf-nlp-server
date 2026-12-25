@@ -137,8 +137,8 @@ body.tab-hidden *, body.connection-lost .tt-stage * { animation-play-state: paus
   border-radius: 50%;
   background: var(--mint-edge, #6fc39c);
 }
-.replay-slot.is-playing .replay-dot { animation: replay-pulse 1.4s ease-in-out infinite; }
-.replay-slot.is-done .replay-dot { background: var(--yellow, #ffdfa0); }
+#replay-slot.is-playing .replay-dot { animation: replay-pulse 1.4s ease-in-out infinite; }
+#replay-slot.is-done .replay-dot { background: var(--yellow, #ffdfa0); }
 @keyframes replay-pulse {
   0%, 100% { transform: scale(1); opacity: .6; }
   50% { transform: scale(1.35); opacity: 1; }
