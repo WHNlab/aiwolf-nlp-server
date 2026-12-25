@@ -130,6 +130,8 @@ type worker struct {
 	info     infoIn // 直近のinfo
 	talks    []talkIn
 	whispers []talkIn
+	// サーバは前日分しか送らないため、この席が受け取った結果を日付ごとに残す。
+	history map[int]dayRecord
 	// サーバは全パケットで受信箱を空にするため、AIが読むまでここに保持する。
 	advice    []pendingAdvice
 	adviceSeq int
@@ -290,11 +292,15 @@ func (w *worker) handle(p *packetIn) {
 	}
 
 	w.mu.Lock()
+	if p.Request == "INITIALIZE" {
+		w.history = nil
+	}
 	if p.Setting != nil {
 		w.setting = *p.Setting
 	}
 	if p.Info != nil {
 		w.info = *p.Info
+		w.recordHistoryLocked(p.Info)
 		for _, message := range p.Info.OwnerMessages {
 			w.addAdviceLocked(message)
 		}
@@ -426,16 +432,23 @@ func (w *worker) act(request string) {
 		if degraded {
 			state = "degraded"
 			msg += " この試合では発言を終了し、対象選択は自動の代替行動で進めます。"
+		} else if request == "TALK" || request == "WHISPER" {
+			msg += " 今回はスキップか短い定型発言で代替し、次の要求で再度応答を試みます。"
 		} else {
-			msg += " 今回の行動は代替し、次の要求で再度応答を試みます。"
+			msg += " 今回の対象は自動で選び、次の要求で再度応答を試みます。"
 		}
 		w.setState(state, msg)
 		slog.Warn("レンタルAIの生成に失敗しました", "room", w.room.ID, "request", request, "error", err)
 	}
 
-	// 代替応答。発言はOver、対象系は合法な候補からランダムに選ぶ。
+	// 代替応答。対象系は合法な候補からランダムに選ぶ。
 	if request == "TALK" || request == "WHISPER" {
-		w.send("Over")
+		// Overはその日の残り発言を失うため、固定した後だけ返す。
+		if degraded {
+			w.send("Over")
+		} else {
+			w.send(fallbackSpeech(speechRulesFor(&setting, request, remainLength), remainSkip))
+		}
 		return
 	}
 	cands := w.targets(request)
