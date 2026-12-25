@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -13,7 +14,6 @@ import (
 
 type AgentMessage struct {
 	Data []byte
-	Err  error
 }
 
 type Agent struct {
@@ -30,6 +30,8 @@ type Agent struct {
 	KeyPhrase          string
 	OwnerInbox         *OwnerInbox
 	msgChan            chan AgentMessage
+	done               <-chan struct{}
+	errVal             *atomic.Value
 }
 
 // conn.Seat があれば席情報（キーフレーズ・助言の受信箱）をエージェントへ引き渡す。
@@ -90,20 +92,17 @@ func (a *Agent) startReader(conn Connection) {
 	if conn.messages != nil {
 		// 待機中から制御フレームを処理しているリーダーをゲームでも使う。
 		a.msgChan = conn.messages
+		a.done = conn.done
+		a.errVal = conn.errVal
 		conn.ready.Store(true)
 		conn.stopKeepalive()
 		return
 	}
 	a.msgChan = make(chan AgentMessage, 100)
-	go func() {
-		for {
-			_, data, err := a.Connection.ReadMessage()
-			a.msgChan <- AgentMessage{Data: data, Err: err}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	a.errVal = &atomic.Value{}
+	done := make(chan struct{})
+	a.done = done
+	go readLoop(a.Connection, nil, a.msgChan, a.errVal, done)
 }
 
 func (a *Agent) ReadChannel() <-chan AgentMessage {
@@ -111,16 +110,50 @@ func (a *Agent) ReadChannel() <-chan AgentMessage {
 	return a.msgChan
 }
 
+// Done は読み取り goroutine の終了を通知する。終端エラーは TerminalError で取得する。
+func (a *Agent) Done() <-chan struct{} {
+	return a.done
+}
+
+// TerminalError は読み取り goroutine の終端エラーを返す。Done が閉じたあとに有効。
+func (a *Agent) TerminalError() error {
+	if a.errVal == nil {
+		return nil
+	}
+	if v := a.errVal.Load(); v != nil {
+		return v.(connError).err
+	}
+	return nil
+}
+
+// errReceiveTimeout は応答待ちのタイムアウトを切断と区別するための印。
+var errReceiveTimeout = errors.New("レスポンスの受信がタイムアウトしました")
+
 func (a *Agent) receive(timeout time.Duration) ([]byte, error) {
-	// チャネルからタイムアウト付きでメッセージを受信する
+	// 切断直前の正規応答を失わないよう、バッファ済みの本文を優先して返す
 	select {
 	case msg := <-a.msgChan:
-		if msg.Err != nil {
-			return nil, msg.Err
-		}
 		return msg.Data, nil
-	case <-time.After(timeout):
-		return nil, errors.New("レスポンスの受信がタイムアウトしました")
+	default:
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case msg := <-a.msgChan:
+		return msg.Data, nil
+	case <-a.done:
+		// done と同時に本文が届く場合があるため、切断前にバッファを再確認する
+		select {
+		case msg := <-a.msgChan:
+			return msg.Data, nil
+		default:
+		}
+		if err := a.TerminalError(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("接続が切断されました")
+	case <-timer.C:
+		return nil, errReceiveTimeout
 	}
 }
 
@@ -145,6 +178,10 @@ func (a *Agent) SendPacket(packet Packet, actionTimeout, responseTimeout, accept
 		a.HasError = true
 		return "", err
 	}
+	if packet.Request.RequireResponse {
+		// 余剰・遅延メッセージが応答として誤読されるのを防ぐため、送信直前に捨てる
+		a.DrainMessages()
+	}
 	err = a.writeMessage(req)
 	if err != nil {
 		slog.Error("パケットの送信に失敗しました", "error", err)
@@ -158,8 +195,9 @@ func (a *Agent) SendPacket(packet Packet, actionTimeout, responseTimeout, accept
 			slog.Info("レスポンスを受信しました", "agent", a.String(), "response", response)
 			return response, nil
 		}
-		if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-			slog.Error("接続が閉じられました", "error", err)
+		// 読み取りエラーはクローズコードによらず切断とみなす。NAME確認はタイムアウト時のみ。
+		if !errors.Is(err, errReceiveTimeout) {
+			slog.Error("接続が切断されました", "agent", a.String(), "error", err)
 			a.HasError = true
 			return "", err
 		}
@@ -176,19 +214,27 @@ func (a *Agent) SendPacket(packet Packet, actionTimeout, responseTimeout, accept
 			return "", err
 		}
 		slog.Info("NAMEパケットを送信しました", "agent", a.String())
-		data, err = a.receive(responseTimeout)
-		if err != nil {
-			slog.Error("NAMEリクエストのレスポンス受信に失敗しました", "agent", a.String(), "error", err)
-			a.HasError = true
-			return "", err
+		// responseTimeout を全体の期限とし、一致しない本文は読み捨てて正しい名前を待つ
+		deadline := time.Now().Add(responseTimeout)
+		for {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				slog.Error("NAMEリクエストのレスポンス受信がタイムアウトしました", "agent", a.String())
+				a.HasError = true
+				return "", errors.New("NAMEリクエストのレスポンス受信がタイムアウトしました")
+			}
+			data, err := a.receive(remaining)
+			if err != nil {
+				slog.Error("NAMEリクエストのレスポンス受信に失敗しました", "agent", a.String(), "error", err)
+				a.HasError = true
+				return "", err
+			}
+			if strings.TrimRight(string(data), "\n") == a.OriginalName {
+				slog.Info("NAMEリクエストのレスポンスを受信しました", "agent", a.String(), "response", string(data))
+				return "", errors.New("リクエストのレスポンス受信がタイムアウトしました")
+			}
+			slog.Warn("NAMEリクエストのレスポンスと一致しない本文を読み捨てました", "agent", a.String(), "response", string(data))
 		}
-		if strings.TrimRight(string(data), "\n") == a.OriginalName {
-			slog.Info("NAMEリクエストのレスポンスを受信しました", "agent", a.String(), "response", string(data))
-			return "", errors.New("リクエストのレスポンス受信がタイムアウトしました")
-		}
-		slog.Error("不正なNAMEリクエストのレスポンスを受信しました", "agent", a.String(), "response", string(data))
-		a.HasError = true
-		return "", errors.New("不正なNAMEリクエストのレスポンスを受信しました")
 	}
 	return "", nil
 }

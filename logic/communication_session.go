@@ -78,7 +78,7 @@ func (s *CommunicationSession) cleanup() {
 
 func (s *CommunicationSession) allAgentsDone() bool {
 	for _, agent := range s.agents {
-		if s.remainCountMap[agent] > 0 {
+		if !agent.HasError && s.remainCountMap[agent] > 0 {
 			return false
 		}
 	}
@@ -233,7 +233,10 @@ func (s *CommunicationSession) processText(agent *model.Agent, text string) stri
 }
 
 func (s *CommunicationSession) buildTalk(agent *model.Agent, text string, turn int, talkTime time.Time) model.Talk {
-	s.remainCountMap[agent]--
+	// 残り0回でもOverは受け付けるため、負の値にしない
+	if s.remainCountMap[agent] > 0 {
+		s.remainCountMap[agent]--
+	}
 
 	text = s.processSkipOver(agent, text)
 

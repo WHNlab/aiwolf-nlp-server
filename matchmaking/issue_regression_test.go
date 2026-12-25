@@ -254,8 +254,10 @@ func TestNewMatchOptimizerResetsInProgressOnLoad(t *testing.T) {
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatalf("テストファイルの作成に失敗しました: %v", err)
 	}
-	var cfg model.Config
-	cfg.Matching.OutputPath = path
+	// 読み込み時に設定と照合されるため、履歴と同じ構成にする
+	cfg := testMatchingConfig(path, 2, 1)
+	cfg.Game.AgentCount = 2
+	cfg.Logic.Roles = map[int]map[string]int{2: {"VILLAGER": 2}}
 	mo, err := NewMatchOptimizer(cfg)
 	if err != nil {
 		t.Fatalf("読み込みに失敗しました: %v", err)
