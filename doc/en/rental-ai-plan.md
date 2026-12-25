@@ -95,6 +95,7 @@ An agent may still disclose its own SKILL or known role through generated speech
 - Initial API timeout: 15 seconds per attempt. Retry transient 429/5xx errors at most once. Include backoff within a 35-second total budget and finish at least three seconds before the game's action deadline; shorter game settings take precedence.
 - Do not retry if Retry-After exceeds the remaining deadline. Never regenerate indefinitely after 401/403, refusals, or invalid output.
 - On failure, send one allowed fallback speech or legal target selection without another model call. Never SKIP when forbidden. If no legal action exists, defer to the existing game behavior.
+- Only quota, authentication, and model-access errors lock the match into fallback immediately. 408 and 409 are retryable; other 4xx responses count toward the consecutive-failure threshold.
 - After three consecutive failures or budget exhaustion, retain fallback mode for the remainder of the match and notify the owner. Do not automatically resume paid inference mid-match.
 - Send at most one action per request. Separate API transport retries from game-action resends.
 

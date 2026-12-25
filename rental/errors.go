@@ -40,7 +40,7 @@ func classifyAPIError(status int, data []byte) *APIError {
 		kind = "auth"
 	case kind == "request" && status == http.StatusTooManyRequests:
 		kind = "rate_limit"
-	case status >= 500:
+	case status >= 500 || kind == "request" && (status == http.StatusRequestTimeout || status == http.StatusConflict):
 		kind = "server"
 	}
 	return &APIError{Status: status, Kind: kind}
@@ -50,8 +50,9 @@ func (e *APIError) retryable() bool {
 	return e.Kind == "rate_limit" || e.Kind == "server"
 }
 
+// permanent は入力を変えても直らない障害。その他の4xxは連続失敗回数で判断する。
 func (e *APIError) permanent() bool {
-	return !e.retryable()
+	return sharedProviderError(e)
 }
 
 func rentalErrorMessage(err error) string {
