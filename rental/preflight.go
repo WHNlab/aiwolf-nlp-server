@@ -38,8 +38,9 @@ func (m *Manager) preflight(ctx context.Context, roomID string) error {
 			return m.budget.Reserve(roomID, cost)
 		})
 		m.checkMu.Lock()
-		// 退室による中止・部屋ごとの予算不足は他の部屋へ引き継がない。
-		if ctx.Err() == nil && !errors.Is(err, errBudget) {
+		// 偶発的な失敗や部屋ごとの事情は他の部屋へ引き継がず、全席共通の障害だけを残す。
+		var apiErr *APIError
+		if ctx.Err() == nil && (err == nil || errors.As(err, &apiErr) && sharedProviderError(apiErr)) {
 			m.checkErr = err
 			m.checkUntil = time.Now().Add(readinessCacheTTL)
 		}
