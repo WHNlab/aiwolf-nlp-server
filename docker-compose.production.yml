@@ -7,8 +7,8 @@ services:
         WEB_EXPOSE: "8080"
         WS_EXPOSE: "8081"
     ports: !override
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:${AIWOLF_ORIGIN_WEB_PORT:-8080}:8080"
+      - "127.0.0.1:${AIWOLF_ORIGIN_WS_PORT:-8081}:8081"
     environment:
       AIWOLF_CLOUDFLARED_IPS: "${AIWOLF_CLOUDFLARED_IPS:-}"
       WEB_PORT: "8080"

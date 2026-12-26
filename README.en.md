@@ -45,7 +45,7 @@ Compose leaves `PUBLIC_WS_URL` empty by default, so invitations use a locally de
 
 ## How to Run
 
-For production, follow the [Cloudflare Tunnel deployment guide](doc/en/cloudflare.md). Public HTTPS and WSS use port 443. The internal Web and WS listeners use 8080 and 8081.
+For production, follow the [Cloudflare Tunnel deployment guide](doc/en/cloudflare.md). Public HTTPS and WSS use port 443. The host bindings default to 8080 for Web and 8081 for WS. You can change them if another service uses those ports.
 
 The default server address is `ws://127.0.0.1:6667/ws`. Please specify this address as the connection destination for your agent program.
 The Web UI for humans is served at `http://127.0.0.1:6666` (see the `server.web` configuration).
