@@ -117,7 +117,7 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 	limit := newIPRateLimiter(1200, time.Minute)
 	guard := func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		if !limit.allow(c.RemoteIP()) {
+		if !limit.allow(s.rateLimitIP(c)) {
 			reply(c)(nil, errRate)
 			c.Abort()
 		}
@@ -164,7 +164,7 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 	api.POST("/join", requireJSON(), func(c *gin.Context) {
 		var in agentsession.JoinInput
 		if decodeAgent(c, &in) {
-			reply(c)(a.join(c.Request.Context(), c.RemoteIP(), in))
+			reply(c)(a.join(c.Request.Context(), s.rateLimitIP(c), in))
 		}
 	})
 	api.GET("/stats", func(c *gin.Context) { reply(c)(a.stats(bearer(c))) })
@@ -192,7 +192,7 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 			c.AbortWithStatus(403)
 			return
 		}
-		handler.ServeHTTP(c.Writer, c.Request.WithContext(context.WithValue(c.Request.Context(), agentIP{}, c.RemoteIP())))
+		handler.ServeHTTP(c.Writer, c.Request.WithContext(context.WithValue(c.Request.Context(), agentIP{}, s.rateLimitIP(c))))
 	})
 }
 

@@ -73,9 +73,9 @@ func (s *Server) buildWebRouter() *gin.Engine {
 	})
 	rooms.GET("", s.handleListRooms)
 	createLimit := newIPRateLimiter(createRoomLimit, createRoomWindow)
-	rooms.POST("", s.checkOrigin(), requireJSON(), createLimit.middleware(room.ErrCreateRateLimited.Error()), s.handleCreateRoom)
+	rooms.POST("", s.checkOrigin(), requireJSON(), createLimit.middleware(s, room.ErrCreateRateLimited.Error()), s.handleCreateRoom)
 	quickLimit := newIPRateLimiter(10*createRoomLimit, createRoomWindow)
-	rooms.POST("/quick-join", s.checkOrigin(), requireJSON(), quickLimit.middleware("クイック参加の要求が多すぎます。しばらく待ってから参加してください"), s.handleQuickJoin(createLimit))
+	rooms.POST("/quick-join", s.checkOrigin(), requireJSON(), quickLimit.middleware(s, "クイック参加の要求が多すぎます。しばらく待ってから参加してください"), s.handleQuickJoin(createLimit))
 	rooms.POST("/:id/perspective", s.checkOrigin(), requireJSON(), s.handlePerspective)
 	rooms.POST("/:id/join", s.checkOrigin(), requireJSON(), s.handleJoinRoom)
 	rooms.POST("/:id/leave", s.checkOrigin(), requireJSON(), s.handleLeaveRoom)
@@ -84,7 +84,7 @@ func (s *Server) buildWebRouter() *gin.Engine {
 	rooms.POST("/:id/claim", s.checkOrigin(), requireJSON(), s.handleClaimSeat)
 	rooms.PUT("/:id/rental", s.checkOrigin(), requireJSON(), s.handleUpdateRental)
 	rooms.PUT("/:id/rentals/:seat_id", s.checkOrigin(), requireJSON(), s.handleUpdateRental)
-	rooms.PUT("/:id/avatar", s.checkOrigin(), requireJSON(), newIPRateLimiter(90, time.Minute).middleware("画像の更新が多すぎます。しばらくお待ちください"), s.handleAvatar)
+	rooms.PUT("/:id/avatar", s.checkOrigin(), requireJSON(), newIPRateLimiter(90, time.Minute).middleware(s, "画像の更新が多すぎます。しばらくお待ちください"), s.handleAvatar)
 	rooms.GET("/:id/avatars/:seat_id/:photo_id", s.serveAvatar)
 	rooms.POST("/:id/consultations", s.checkOrigin(), requireJSON(), s.handleSendAdvice)
 	rooms.GET("/:id/consultations", s.handleListConsultations)
@@ -104,7 +104,7 @@ const (
 )
 
 // ipRateLimiter は接続元IPごとの固定窓カウンタ。
-// X-Forwarded-For は偽装できるため使わない。リバースプロキシ配下では全員で上限を共有する。
+// X-Forwarded-For は偽装できるため使わない。
 type ipRateLimiter struct {
 	mu     sync.Mutex
 	limit  int
@@ -133,9 +133,9 @@ func (l *ipRateLimiter) allow(ip string) bool {
 	return true
 }
 
-func (l *ipRateLimiter) middleware(message string) gin.HandlerFunc {
+func (l *ipRateLimiter) middleware(s *Server, message string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !l.allow(c.RemoteIP()) {
+		if !l.allow(s.rateLimitIP(c)) {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": message})
 			return
 		}
@@ -585,7 +585,7 @@ func (s *Server) handleQuickJoin(limit *ipRateLimiter) gin.HandlerFunc {
 		if sess == nil {
 			return
 		}
-		r, result, err := s.roomManager.QuickJoin(sess, p, func() bool { return limit.allow(c.RemoteIP()) })
+		r, result, err := s.roomManager.QuickJoin(sess, p, func() bool { return limit.allow(s.rateLimitIP(c)) })
 		if err != nil {
 			if errors.Is(err, room.ErrRentalInUse) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

@@ -28,3 +28,9 @@ For 502, check the tunnel connection and the host listeners separately using [Cl
 `--local` and `--public` check the Web and WebSocket health endpoints, WebSocket readiness and the MCP tool list using the public Host. These checks do not create rooms or player records.
 
 CI runs `python3 test/production_smoke.py` in a temporary Compose project. It plays a five-seat MCP match, recreates the container, then checks win rates, the read-only stats key and replay contents, including exclusion of private notes. To run it on a development host with ports 8080 and 8081 free, first build the local image with `docker compose -f docker-compose.yml -f docker-compose.production.yml build server`. The test creates and removes its own volumes.
+
+## Per-client rate limits
+
+Clients behind the same proxy share rate limits by default. Set `AIWOLF_CLOUDFLARED_IPS` only if traffic from the listed direct peers is restricted to cloudflared. For a direct listener on the same host this might be `127.0.0.1,::1`. When Docker translates addresses, verify the actual peer, which might be a dedicated network gateway. If untrusted services share that peer, leave the setting empty and apply rate limits at the edge.
+
+For the public HTTPS Host, the server counts requests by [`CF-Connecting-IP`](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip) only when a listed peer supplies one valid address. Missing or ambiguous values fall back to shared limits by peer. The server ignores `X-Forwarded-For`.

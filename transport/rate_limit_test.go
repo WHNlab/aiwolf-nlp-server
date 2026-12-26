@@ -2,6 +2,7 @@ package transport
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCreateRoomRateLimitIgnoresForwardedFor(t *testing.T) {
@@ -51,5 +54,60 @@ func TestRateLimiterResetsAfterWindow(t *testing.T) {
 	now = now.Add(time.Minute)
 	if !l.allow("a") {
 		t.Fatal("期間経過後に解除されません")
+	}
+}
+
+func TestTrustedCloudflaredSeparatesRateLimits(t *testing.T) {
+	cfg := testConfig(t, true, false)
+	cfg.Server.Web.PublicURL = "https://game.example"
+	t.Setenv("AIWOLF_CLOUDFLARED_IPS", "172.18.0.1, ::1")
+	s, err := NewServer(cfg)
+	require.NoError(t, err)
+	defer s.roomManager.BeginShutdown()
+	defer s.rentalManager.Close()
+	router := gin.New()
+	router.GET("/", newIPRateLimiter(1, time.Minute).middleware(s, "回数制限"), func(c *gin.Context) {
+		c.String(200, s.rateLimitIP(c))
+	})
+	request := func(peer, host string, headers ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "https://"+host+"/", nil)
+		req.RemoteAddr = net.JoinHostPort(peer, "443")
+		req.Header.Set("X-Forwarded-For", "192.0.2.100")
+		for _, v := range headers {
+			req.Header.Add("CF-Connecting-IP", v)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	const host = "game.example"
+	const proxy = "172.18.0.1"
+	require.Equal(t, "203.0.113.1", request(proxy, host, "203.0.113.1").Body.String())
+	require.Equal(t, "203.0.113.2", request(proxy, host, "203.0.113.2").Body.String())
+	require.Equal(t, 429, request("::1", host, "::ffff:203.0.113.1").Code)
+	require.Equal(t, "2001:db8::1", request("::1", host, "2001:db8:0:0::1").Body.String())
+	require.Equal(t, 429, request(proxy, host, "2001:db8::1").Code)
+	require.Equal(t, proxy, request(proxy, host).Body.String())
+	for _, headers := range [][]string{{"不正"}, {"203.0.113.3, 203.0.113.4"}, {"203.0.113.3", "203.0.113.4"}, {"127.0.0.1"}} {
+		require.Equal(t, 429, request(proxy, host, headers...).Code)
+	}
+	require.Equal(t, 429, request(proxy, "other.example", "203.0.113.3").Code)
+	require.Equal(t, "192.0.2.4", request("192.0.2.4", host, "203.0.113.3").Body.String())
+	require.Equal(t, 429, request("192.0.2.4", host, "203.0.113.4").Code)
+	s.cloudflareLimits = nil
+	require.Equal(t, 429, request(proxy, host, "203.0.113.4").Code)
+}
+
+func TestCloudflaredLimitsRequireExplicitPeersAndHTTPS(t *testing.T) {
+	limits, err := newCloudflareLimits("", "")
+	require.NoError(t, err)
+	require.Nil(t, limits)
+	for _, ip := range []string{"*", "0.0.0.0", "10.0.0.0/8", "127.0.0.1,", "地名", "::", "fe80::1%en0"} {
+		_, err := newCloudflareLimits(ip, "https://game.example")
+		require.Error(t, err, ip)
+	}
+	for _, origin := range []string{"", "http://game.example"} {
+		_, err := newCloudflareLimits("127.0.0.1", origin)
+		require.Error(t, err)
 	}
 }

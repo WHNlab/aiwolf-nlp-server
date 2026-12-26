@@ -53,6 +53,7 @@ type Server struct {
 	secretKey           string // 認証有効時のみ、起動時に読んで保持する
 	nameTimeout         time.Duration
 	allowedOrigins      []string
+	cloudflareLimits    *cloudflareLimits
 	liveState           *livestate.LiveState
 	jsonLogger          *service.JSONLogger
 	gameLogger          *service.GameLogger
@@ -82,6 +83,12 @@ func NewServer(config model.Config) (*Server, error) {
 		allowedOrigins: allowedOrigins,
 		liveState:      livestate.New(),
 		nameTimeout:    defaultNameTimeout,
+	}
+	if config.Server.Web.Enable {
+		server.cloudflareLimits, err = newCloudflareLimits(os.Getenv("AIWOLF_CLOUDFLARED_IPS"), config.Server.Web.PublicURL)
+		if err != nil {
+			return nil, err
+		}
 	}
 	server.upgrader.CheckOrigin = server.originAllowed
 	if config.Server.Authentication.Enable {

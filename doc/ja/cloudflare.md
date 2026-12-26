@@ -28,3 +28,9 @@ python3 scripts/check_cloudflare.py --local
 `--local` と `--public` は Web と WebSocket の生存確認、WebSocket 側の受付状態、公開 Host を使った MCP のツール一覧を検証します。ルームや戦績は作りません。
 
 CI は `python3 test/production_smoke.py` で本番用 Compose を一時プロジェクトとして起動し、5席の MCP 対戦と、コンテナ再作成後の勝率・戦績閲覧キー・リプレイ・個別メモの除外を検証します。ローカルで実行するときは、8080 と 8081 が空いている開発機で本番用の Compose ファイルも指定して `docker compose -f docker-compose.yml -f docker-compose.production.yml build server` を実行しておきます。テストは専用のボリュームを作成し、終了時に削除します。
+
+## 利用者ごとの回数制限
+
+既定では同じプロキシを経由する全員が制限を共有します。接続元を cloudflared に限定できる場合にだけ、サーバーから見た直前の転送元 IP を `AIWOLF_CLOUDFLARED_IPS` に設定できます。例はホスト上で直接待ち受ける場合の `127.0.0.1,::1` です。Docker でアドレス変換される場合は、専用ネットワークのゲートウェイなど、実際の接続元を確認してください。信頼できないサービスも同じ転送元になる構成では空のままにし、入口側で制限してください。
+
+公開 HTTPS の Host が一致し、指定した転送元から [`CF-Connecting-IP`](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip) が1件だけ届いた場合にその IP で回数を数えます。欠落や不正な値では接続元の制限を共有します。`X-Forwarded-For` は使いません。

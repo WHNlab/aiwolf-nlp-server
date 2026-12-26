@@ -12,6 +12,7 @@ When running a released binary, `./.env` is loaded; when running directly from t
 - `AIWOLF_RENTAL_MATCH_USD`: Budget cap (USD) per match. When unset or 0, the smaller of the daily cap and 1.0. Values above the daily cap are lowered to it.
 - `AIWOLF_DATA_DIR`: Where rental AI usage and related data are stored (default `data`; `/data` in the Docker image).
 - `AIWOLF_REPLAY_DIR`: Where match replays are stored (default `data/room-replays`; `/data/room-replays` in the Docker image).
+- `AIWOLF_CLOUDFLARED_IPS`: Comma-separated IP addresses of trusted direct peers dedicated to [Cloudflare Tunnel](cloudflare.md). Empty by default. Applies only to rate limits for the configured public HTTPS Web host.
 
 ### Overriding the Configuration
 

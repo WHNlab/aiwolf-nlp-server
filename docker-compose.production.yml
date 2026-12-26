@@ -10,6 +10,7 @@ services:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:8081:8081"
     environment:
+      AIWOLF_CLOUDFLARED_IPS: "${AIWOLF_CLOUDFLARED_IPS:-}"
       WEB_PORT: "8080"
       PORT: "8081"
       PUBLIC_WEB_URL: "${PUBLIC_WEB_URL:-https://zinro.nyaolab.com}"

@@ -54,7 +54,7 @@ func (s *Server) registerProfile(api *gin.RouterGroup) {
 		}
 		c.JSON(http.StatusOK, out)
 	})
-	edit := profile.Group("", s.checkOrigin(), requireJSON(), newIPRateLimiter(30, time.Minute).middleware("戦績の操作が多すぎます。しばらくお待ちください"))
+	edit := profile.Group("", s.checkOrigin(), requireJSON(), newIPRateLimiter(30, time.Minute).middleware(s, "戦績の操作が多すぎます。しばらくお待ちください"))
 	edit.POST("/recovery", func(c *gin.Context) {
 		sess := s.session(c)
 		if sess == nil {

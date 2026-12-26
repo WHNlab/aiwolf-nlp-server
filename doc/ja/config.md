@@ -12,6 +12,7 @@
 - `AIWOLF_RENTAL_MATCH_USD`: 1試合の予算上限（USD）。未設定または0なら、1日の上限と1.0の小さい方。1日の上限より大きい値は1日の上限になる
 - `AIWOLF_DATA_DIR`: レンタルAIの利用量などの保存先（既定 `data`、Docker イメージでは `/data`）
 - `AIWOLF_REPLAY_DIR`: 対戦記録の保存先（既定 `data/room-replays`、Docker イメージでは `/data/room-replays`）
+- `AIWOLF_CLOUDFLARED_IPS`: [Cloudflare Tunnel](cloudflare.md) 専用の信頼する直前の転送元 IP。カンマ区切りで指定し、既定は空。HTTPS の公開 Web URL と一致するホストの回数制限にだけ使います。
 
 ### 設定の上書き
 

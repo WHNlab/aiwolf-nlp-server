@@ -127,7 +127,7 @@ The following exceptions apply to visibility during a game.
 
 - A waiting room closes one hour after creation. A room with a rental AI seat closes ten minutes after its first rental reservation (re-reserving does not extend it, and no new rental can be reserved after that deadline). Closing discards invitation tokens, disconnects agents, and sets `abort_reason`. Closed rooms are removed five minutes later.
 - Leaving a seat revokes its invitation token; the next user gets a new one. Agents cannot connect to a seat nobody owns.
-- Room creation is limited to 30 per ten minutes per client IP (429 when exceeded). `X-Forwarded-For` is not consulted, so **behind a reverse proxy all users share this limit**. Add a per-IP limit in the proxy if needed.
+- Room creation is limited to 30 per ten minutes per client IP (429 when exceeded). The server ignores `X-Forwarded-For`. Clients behind a proxy share this limit by default. You can configure trusted [Cloudflare Tunnel](cloudflare.md) peers for per-client limits.
 - At most 100 waiting or running rooms can exist, and each user can host at most 5 of them (503). Each room accepts 100 event stream connections (429).
 - Advice is limited to 1000 characters per message, 5 messages per minute and 50 per match for each seat (429). A rental AI keeps the newest 10 unread messages (4000 characters in total) until it generates a response successfully.
 - A session that belongs to no room is discarded after 24 idle hours. When 10000 sessions exist, the oldest ones that belong to no room are discarded.
