@@ -1,7 +1,7 @@
 import { rentalCaps, $, app, viewBadge, connBadge, headerRoom, state, rentalNameLimit, rentalNameLength, validateRentalName, bindRentalNameCounter, api, updateViewBadge, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { createFeed, CONNECTION_LABEL } from './feed.js?v=__ASSET_VERSION__';
 import { renderHome, stopHome } from './cover.js?v=__ASSET_VERSION__';
-import { renderLobby } from './waiting.js?v=__ASSET_VERSION__';
+import { renderLobby, stopLobby } from './waiting.js?v=__ASSET_VERSION__';
 import { renderMatch, matchUI, destroyMatch } from './match.js?v=__ASSET_VERSION__';
 import { isHiddenControlEvent, REPLAYABLE_STATUS } from './replay.js?v=__ASSET_VERSION__';
 import { clearMuse } from './muse.js?v=__ASSET_VERSION__';
@@ -11,18 +11,22 @@ function route() {
   const revision = ++state.revision;
   stopUpdates();
   stopHome();
+  stopLobby();
   window.scrollTo(0,0);
   clearMuse();
   state.room = null;
+  state.catchingUp = false;
   state.composingField = null;
   state.pendingAdvice = null;
+  headerRoom.textContent = '';
+  document.body.classList.remove('connection-lost');
   viewBadge.hidden = connBadge.hidden = true;
   app.replaceChildren();
   destroyMatch();
   app.onclick = null;
   const h = location.hash || '#/';
-  const m = h.match(/^#\/rooms\/([A-Za-z0-9]+)/);
-  if (m) return renderRoom(m[1], revision);
+  const m = h.match(/^#\/rooms\/([A-Za-z0-9]+)$/);
+  if (m && m[1] !== 'new') return renderRoom(m[1], revision);
   return renderHome(revision);
 }
 
@@ -55,6 +59,9 @@ async function renderRoom(roomId, revision = state.revision) {
 }
 
 function renderJoin(data) {
+  stopLobby();
+  clearMuse();
+  state.pendingAdvice = state.composingField = null;
   const rentalOK = rentalCaps.available && (rentalCaps.supported_counts || []).includes(data.agent_count) && (rentalCaps.supported_modes || []).includes(data.mode || 'turn');
   app.innerHTML = `
     <div class="page"><div class="paper panel" style="max-width:560px;margin:0 auto">
@@ -95,6 +102,7 @@ function renderJoin(data) {
       </form>
     </div></div>`;
   const jf = $('#join-form');
+  jf.name.value = data.viewer.user_name || '';
   const skillLimit = rentalCaps.max_skill_length || 200;
   if (jf.mode) {
     const syncJoinRental = () => {
@@ -136,6 +144,8 @@ function renderJoin(data) {
       return;
     }
     const revision = state.revision;
+    const submit = f.querySelector('button[type="submit"]');
+    submit.disabled = true;
     try {
       const out = await api(`/api/v1/rooms/${data.room_id}/join`, {
         method: 'POST',
@@ -153,7 +163,7 @@ function renderJoin(data) {
       if (revision !== state.revision) return;
       renderRoomView(out);
       if (['waiting', 'starting', 'running'].includes(out.status)) subscribeEvents(out.room_id);
-    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; submit.disabled = false; }
   };
 }
 
@@ -177,6 +187,7 @@ function renderClosed(data) {
 }
 
 function renderRoomView(data, hasNewEvents = false, previousRoom = null) {
+  if (data.status !== 'waiting') stopLobby();
   // 閉室は試合前なので、結果カードやリプレイの選択を出さない。
   if (data.status === 'closed') return renderClosed(data);
   if (!['waiting','starting'].includes(data.status)) return renderMatch(data, hasNewEvents, previousRoom);
@@ -194,6 +205,8 @@ function stopUpdates() {
 
 function showRoomGone() {
   stopUpdates();
+  stopLobby();
+  clearMuse();
   destroyMatch();
   state.room = null;
   state.composingField = null;
@@ -210,7 +223,7 @@ function showRoomGone() {
 function roomViewKey(data) {
   if (!data) return '';
   return JSON.stringify([data.name, data.status, data.connected, data.day, data.seats,
-    data.viewer, data.private_agent, data.roles, data.win_side, data.abort_reason, data.progress]);
+    data.viewer, data.private_agent, data.roles, data.win_side, data.abort_reason, data.progress, data.waiting_deadline]);
 }
 
 async function syncRoom(current) {
@@ -224,6 +237,18 @@ async function syncRoom(current) {
       current.reload = false;
       const fresh = await api('/api/v1/rooms/' + current.roomId);
       if (!current.active || state.room?.room_id !== current.roomId) return;
+      // 別タブで退室した場合、無効になった案内や前の席の履歴を残さない。
+      if (!fresh.viewer.joined && ['waiting', 'starting', 'running'].includes(fresh.status)) {
+        stopUpdates();
+        destroyMatch();
+        state.room = fresh;
+        state.events = [];
+        state.cursor = 0;
+        connBadge.hidden = true;
+        document.body.classList.remove('connection-lost');
+        updateViewBadge(fresh.viewer);
+        return renderJoin(fresh);
+      }
       const viewChanged = state.room.viewer.view_mode !== fresh.viewer.view_mode || state.room.viewer.own_seat !== fresh.viewer.own_seat || state.room.viewer.user_id !== fresh.viewer.user_id || state.room.day !== fresh.day || state.room.status !== fresh.status;
       const changed = roomViewKey(state.room) !== roomViewKey(fresh);
       let newEvents = 0;
@@ -308,5 +333,9 @@ if (globalThis.document) {
   window.addEventListener('pagehide', stopUpdates);
   // 戻る操作でページが復元された場合は、片付けた接続を張り直す。
   window.addEventListener('pageshow', e => { if (e.persisted) route(); });
+  // Go側で配信する直接URLからも、通常の画面遷移と同じ部屋を開く。
+  if (/^\/rooms\/[A-Za-z0-9]+$/.test(location.pathname)) {
+    history.replaceState(history.state, '', '/' + (location.hash || '#' + location.pathname));
+  }
   route();
 }

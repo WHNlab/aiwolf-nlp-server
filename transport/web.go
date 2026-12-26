@@ -271,7 +271,7 @@ func (s *Server) handleRoomPresets(c *gin.Context) {
 			roles[name] = num
 		}
 		mode := "turn"
-		if s.config.Game.Talk.Duration != nil {
+		if s.config.Game.Talk.Duration != nil || s.config.Game.Whisper.Duration != nil {
 			mode = "freeform"
 		}
 		presets = append(presets, map[string]any{

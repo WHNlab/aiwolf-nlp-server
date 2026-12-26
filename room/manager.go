@@ -249,6 +249,9 @@ func (m *Manager) createRoom(sess *Session, p CreateParams, allowCreate func() b
 	if len([]rune(p.UserName)) > maxUserNameLen {
 		return nil, ErrNameTooLong
 	}
+	if p.Mode != "" && p.Mode != "participate" && p.Mode != "spectate" {
+		return nil, ErrInvalidInput
+	}
 	if _, ok := m.base.Logic.Roles[p.AgentCount]; !ok {
 		return nil, ErrInvalidInput
 	}
@@ -465,8 +468,6 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 	if mode != "participate" && mode != "spectate" {
 		return nil, ErrInvalidInput
 	}
-	sess.setName(name)
-
 	// レンタル可否の確認はr.mu取得前に行う（ロック順 m.mu → r.mu を守るため）。
 	// Config/AgentCntは作成後不変なのでロックなしで読める。既存メンバーの再入室では
 	// ここを通っても席は再確保されないので問題ない。
@@ -496,12 +497,9 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 		return nil, ErrAlreadyStarted
 	}
 	member := r.Members[sess.UserID]
-	if member != nil {
-		member.Name = name
-		// 観戦中のメンバーが参加を求めた場合は、席の割り当てへ進む。
-		if mode != "participate" || member.SeatID != "" {
-			return member, nil
-		}
+	// 既存の席への再入室は冪等にし、観戦から参加への切替時だけ新しい席を割り当てる。
+	if member != nil && (mode != "participate" || member.SeatID != "") {
+		return member, nil
 	}
 	var available *Seat
 	if mode == "participate" {
@@ -516,10 +514,13 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 			return nil, ErrRentalReservationExpired
 		}
 	}
+	// 満室などで失敗したときは、観戦者の名前も他のルーム向けの既定名も変えない。
 	if member == nil {
-		member = &Member{UserID: sess.UserID, Name: name, Joined: time.Now()}
+		member = &Member{UserID: sess.UserID, Joined: time.Now()}
 		r.Members[sess.UserID] = member
 	}
+	member.Name = name
+	sess.setName(name)
 	if available != nil {
 		available.RentalError = ""
 		switch agentSource {

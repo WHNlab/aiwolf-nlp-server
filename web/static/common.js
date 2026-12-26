@@ -27,6 +27,9 @@ function bindRentalNameCounter(input, counter) {
 }
 
 function toast(msg, ms = 2200) {
+  // モーダルを開いている間は、その外側の通知が見えず読み上げもされない。
+  const host = $('dialog[open]') || document.body;
+  if (toastEl.parentElement !== host) host.append(toastEl);
   toastEl.textContent = msg;
   toastEl.hidden = false;
   clearTimeout(toast._t);

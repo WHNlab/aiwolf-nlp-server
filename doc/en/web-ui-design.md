@@ -257,6 +257,8 @@ Enable the host's 「ゲームを開始」 only when every AI seat is ready, rul
 
 Freeze count changes and seat moves during start. On failure, display the reason and refresh seat state. Initially, count and rules are fixed after creation; use a new room to change them. Confirm leaving a waiting seat, then release it.
 
+While waiting, show the time left to start using `waiting_deadline` and `server_time`. A spectator can take a free seat with “自分のAI / Muse で参加”. A guest who selects “席を返して退室” disconnects their AI, revokes its invitations and returns other tabs in the same browser to the entry screen. The host’s “ルームを閉じる” ends the wait for everyone. Build the shared URL from the room ID alone and remind users to share private room links only with invitees.
+
 ### 6.5 Keyphrase entry
 
 When the game starts, continue displaying public conversation. Put a paper card with a key icon in the right panel; do not block the entire screen.

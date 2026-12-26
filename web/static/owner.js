@@ -40,7 +40,7 @@ export function rightPanelHtml(data) {
     </div>`;
   }
   if (data.status === 'waiting' || data.status === 'starting') {
-    html += `<div class="paper panel public-link"><h3>🔗 友達に渡すURL</h3><p>公開してよいリンクです</p><button class="btn" id="btn-share">招待URLをコピー</button></div>` + inviteHtml(data);
+    html += `<div class="paper panel public-link"><h3>🔗 友達に渡すURL</h3><p>${data.is_public ? '公開ルームの招待リンクです。' : '非公開ルームです。招待する人だけに共有してください。'}</p><button class="btn" id="btn-share">招待URLをコピー</button></div>` + inviteHtml(data);
   }
   if (data.status === 'running' && !data.replaying) html += museHtml(data);
   return html || `<div class="paper panel"><span class="owner-eyebrow">SPECTATOR</span><h3>${data.viewer.view_mode === 'omniscient' ? '神視点で観戦中' : '公開視点で観戦中'}</h3><p class="field-hint">席を選ぶと参加者の詳細、履歴からこれまでの会話を確認できます。</p></div>`;

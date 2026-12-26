@@ -11,13 +11,26 @@ export function patchRegions(regions, next, isBusy = () => false) {
   return changed;
 }
 
-export async function shareUrl(url, { clipboard, notify, ask }) {
+// URLに付いたクエリや余分なフラグメントを、友達に渡すリンクへ持ち込まない。
+export const roomUrl = (id, base = location.origin) => new URL('/#/rooms/' + encodeURIComponent(id), base).href;
+
+export function waitingDuration({waiting_deadline, server_time}) {
+  const diff = Date.parse(waiting_deadline) - Date.parse(server_time);
+  return Number.isFinite(diff) ? Math.max(0, diff) : null;
+}
+
+export function waitingLabel(ms) {
+  const secs = Math.max(0, Math.ceil(ms / 1000));
+  return secs ? `開始期限まで ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : '開始期限になりました。状態を確認中…';
+}
+
+export async function shareUrl(url, { clipboard, notify, ask, label = '招待URL' }) {
   try {
     await clipboard.writeText(url);
-    notify('招待URLをコピーしました');
+    notify(label + 'をコピーしました');
   } catch (_) {
     // HTTPのLAN接続などでは clipboard が無いため、選択できる形で見せる。
-    ask('コピーできませんでした。招待URLを手動でコピーしてください', url);
+    ask(`コピーできませんでした。${label}を手動でコピーしてください`, url);
   }
 }
 

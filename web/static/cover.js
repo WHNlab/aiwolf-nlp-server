@@ -89,7 +89,7 @@ export async function renderHome(revision) {
         <summary>RoomIDで開く</summary>
         <div class="home-disclosure-content">
           <form id="open-form" class="open-form">
-            <input type="text" name="room_id" placeholder="RoomID" aria-label="RoomID">
+            <input type="text" name="room_id" placeholder="RoomID" aria-label="RoomID" required pattern="[A-Za-z0-9]+" title="英数字のRoomIDを入力してください">
             <button class="btn" type="submit">開く</button>
           </form>
         </div>
@@ -128,6 +128,10 @@ export async function renderHome(revision) {
     $('#quick input').focus();
   }
   const createForm = $('#create-form');
+  if (location.hash === '#/rooms/new') {
+    $('#new-room').open = true;
+    createForm.user_name.focus();
+  }
   const skillLimit = rentalCaps.max_skill_length || 200;
   const rentalList = $('#rental-agent-list');
   const maxRentalAgents = Math.min(rentalCaps.total_slots, rentalCaps.available_slots);

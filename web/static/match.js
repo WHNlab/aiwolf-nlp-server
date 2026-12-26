@@ -3,7 +3,7 @@ import { updateViewBadge, viewBadge, $, app, state, toast, roleLabel, escapeHtml
 import { stageHtml } from './tabletop.js?v=__ASSET_VERSION__';
 import { HistoryDrawer } from './history.js?v=__ASSET_VERSION__';
 import { REPLAYABLE_STATUS, visibleTimeline, replayFrame, scenes, newerCount, phaseAt, bannerText, replayDelayFor, resumePosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
-import { receipt, resultLabel, teamLabel } from './lobby.js?v=__ASSET_VERSION__';
+import { receipt, resultLabel, teamLabel, shareUrl, roomUrl } from './lobby.js?v=__ASSET_VERSION__';
 import { rightPanelHtml, bindOwner } from './owner.js?v=__ASSET_VERSION__';
 import { play, eventCue } from './sound.js?v=__ASSET_VERSION__';
 import { seatListHtml } from './seats.js?v=__ASSET_VERSION__';
@@ -470,6 +470,6 @@ function renderRoomMenu() {
   body.innerHTML = `<p><strong>${escapeHtml(data.name)}</strong></p><p class="field-hint">RoomID <code>${escapeHtml(data.room_id)}</code></p><button class="btn" data-action="share">観戦URLをコピー</button><div style="margin-top:20px">${seatListHtml(data)}</div><p><a class="btn" href="#/">トップへ戻る</a></p>`;
   if (expanded) body.querySelector('details').open = true;
   const share = $('[data-action="share"]', body);
-  share.onclick = async () => { try { await navigator.clipboard.writeText(location.href); toast('観戦URLをコピーしました'); } catch (_) { toast('アドレス欄のURLをコピーしてください'); } };
+  share.onclick = () => shareUrl(roomUrl(data.room_id), { clipboard: navigator.clipboard, notify: toast, ask: (m,v) => window.prompt(m,v), label: '観戦URL' });
   if (focus === 'share') share.focus({ preventScroll: true });
 }

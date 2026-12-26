@@ -430,6 +430,12 @@ func (r *Room) project(sess *Session, private bool) map[string]any {
 		},
 		"viewer": r.viewerMap(sess, isHost, mode, claimable, canConsult, mySeatID),
 	}
+	if r.Status == StatusWaiting {
+		out["waiting_deadline"] = r.deadlineLocked()
+		if r.manager != nil {
+			out["server_time"] = r.manager.clock()
+		}
+	}
 	if private {
 		out["private_agent"] = r.privateViewLocked(sess)
 	}
@@ -476,7 +482,11 @@ func (r *Room) viewerMap(sess *Session, isHost bool, mode ViewMode, claimable, c
 			v["can_switch_perspective"] = r.Status == StatusRunning && !seat.Alive
 		}
 		v["user_id"] = sess.UserID
-		v["user_name"] = sess.Name()
+		if member := r.Members[sess.UserID]; member != nil {
+			v["user_name"] = member.Name
+		} else {
+			v["user_name"] = sess.Name()
+		}
 	}
 	return v
 }
