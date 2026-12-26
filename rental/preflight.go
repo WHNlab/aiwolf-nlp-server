@@ -34,8 +34,8 @@ func (m *Manager) preflight(ctx context.Context, roomID string) error {
 		pending := make(chan struct{})
 		m.checking = pending
 		m.checkMu.Unlock()
-		_, err := m.client.generate(ctx, []reqMessage{{Role: "developer", Content: "接続確認です。speechに「準備できました」、noteに空文字を入れて返してください。"}}, schemaFor("TALK", nil), time.Now().Add(35*time.Second+actionSafetyMargin), func() (func(usage), error) {
-			return m.budget.Reserve(roomID)
+		_, err := m.client.generate(ctx, []reqMessage{{Role: "developer", Content: "接続確認です。speechに「準備できました」、noteに空文字を入れて返してください。"}}, schemaFor("TALK", nil), time.Now().Add(35*time.Second+actionSafetyMargin), func(cost float64) (func(usage), error) {
+			return m.budget.Reserve(roomID, cost)
 		})
 		m.checkMu.Lock()
 		// 退室による中止・部屋ごとの予算不足は他の部屋へ引き継がない。

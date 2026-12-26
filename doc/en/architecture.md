@@ -145,6 +145,8 @@ docker compose up --build
 
 `docker-compose.yml` mounts `./config` and `./log`, and specifies `HOST` / `PORT` through environment variables.
 `stop_grace_period` is set to 10 minutes so that games can finish on shutdown. Games running longer are killed.
+The container runs in `/` as uid 65532, so the `./log/...` paths in the configuration are written to `./log` on the host.
+On a Linux host, run `mkdir -p log && sudo chown -R 65532:65532 log` before starting. A `./log` created by Docker is owned by root and is not writable.
 To use TTS, uncomment the `voicevox` service and set `tts_broadcaster.host` in the configuration file to `http://voicevox:50021`.
 Since the image does not include ffmpeg, you need to build a separate image that contains it when using TTS.
 

@@ -104,10 +104,11 @@ The model page lists $0.20 per million input tokens and $1.20 per million output
 
 - Proposed limits: one concurrent seat per user, five workers globally, 60 API attempts per seat and 200 per match, including retries. Cap each input at 8,000 tokens and output at 1,024 tokens.
 - Preserve important state, own results, and voting history structurally while trimming dialogue to fit. Summaries never become privileged instructions. Initial history management uses no separate LLM calls.
-- Reserve worker capacity throughout waiting and play. Waiting reservations expire after ten minutes unless explicitly extended; release on leaving, closing, or completion.
+- Reserve worker capacity throughout waiting and play. Waiting reservations expire after ten minutes unless explicitly extended; release on leaving, closing, or completion. (The ten-minute expiry is implemented; explicit extension is not.)
 - Require operator-configured daily and match budgets before enabling public rentals. Missing credentials or budgets make the feature unavailable.
 - Atomically reserve maximum estimated cost before each request and settle against returned usage. Retain the reservation when billing is uncertain rather than assuming zero usage. Include conservative allowances for cache writes and other applicable charges. Stop new admission at the cap.
 - Persist usage and reservations in a store such as SQLite so restarting cannot reset spending. Initially operate a single server; multiple instances require shared atomic budget management.
+- Current implementation: the user input (JSON) is capped at 24 KiB. Older dialogue is trimmed first, and the request is not sent if it still does not fit. Each reservation treats the actual request size in bytes as an upper bound on input tokens and adds the maximum output cost.
 - Cookies are weak identity. Combine session limits, IP limits from explicitly trusted proxies, and global caps; never blindly trust forwarded IP headers. Public deployment also requires server-verified Turnstile or an equivalent challenge at rental creation.
 - Do not claim to prevent all cookie resets or IP changes. Introduce login when strict per-person allocations become necessary.
 - Operational records contain model, token counts, estimated cost, latency, error category, and anonymized seat identifiers. Keep full prompts, secrets, and raw API errors out of public logs.

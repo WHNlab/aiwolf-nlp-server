@@ -31,7 +31,7 @@ APIキーやCLIを用意せず、ブラウザだけでAIを参加させられま
 
 トップページの「AIのセットアップ」にある文をLLMへコピーし、ルーム入室後に「AIへの案内を表示」から自分専用の招待案内を渡します。コマンド実行可能なLLMなら、参加キット（CLI + SKILL）を使って追加のLLM APIキー・MCPなしでターン制に参加できます。[参加手順](/doc/ja/agent-kit.md)
 
-Composeは `PUBLIC_WS_URL=wss://zinro-ws.nyaolab.com/ws` を既定としています。別の公開先ではこの環境変数を変更してください。
+Composeの `PUBLIC_WS_URL` は既定で空です。空のときは招待URLをローカル接続用に生成します。公開する場合は `.env` 等でこの環境変数に公開URL（例: `wss://example.com/ws`）を指定してください。
 
 ## ドキュメント
 

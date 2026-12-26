@@ -15,9 +15,16 @@ import (
 const (
 	costPerInputToken  = 0.20 / 1_000_000
 	costPerOutputToken = 1.20 / 1_000_000
-	// 1回の呼び出しで想定する最大コスト。入力8000・出力1024に余裕を持たせる。
-	reservePerCall = 0.004
+	// 受付を続けられる残予算の目安。呼び出しごとの予約額は入力サイズから計算する。
+	minAvailableUSD = 0.004
+	// APIが付加する区切りなど、本文に現れない入力トークンの余裕。
+	inputTokenMargin = 512
 )
+
+// estimateCost は1呼び出しの費用の上限を返す。トークン数はバイト数を超えない。
+func estimateCost(requestBytes int) float64 {
+	return float64(requestBytes+inputTokenMargin)*costPerInputToken + maxOutputTokens*costPerOutputToken
+}
 
 // Budget は日次・試合ごとの利用量を管理し、JSONファイルへ永続化する。
 type Budget struct {
@@ -124,20 +131,20 @@ func (b *Budget) DailyExceeded() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rollDay()
-	return b.failed || b.dailyCap > 0 && b.spent+reservePerCall > b.dailyCap
+	return b.failed || b.dailyCap > 0 && b.spent+minAvailableUSD > b.dailyCap
 }
 
 // Reserve は試行ごとに日次・部屋の上限を確認し、返却関数で実利用分に精算する。
-func (b *Budget) Reserve(roomID string) (func(usage), error) {
+func (b *Budget) Reserve(roomID string, amount float64) (func(usage), error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rollDay()
-	if b.failed || b.dailyCap <= 0 || b.spent+reservePerCall > b.dailyCap || b.matches[roomID]+reservePerCall > b.matchCap {
+	if b.failed || b.dailyCap <= 0 || b.spent+amount > b.dailyCap || b.matches[roomID]+amount > b.matchCap {
 		return nil, errBudget
 	}
 	// 応答前の再起動でも予約を失わないよう、上限額を先に記録する。
-	b.spent += reservePerCall
-	b.matches[roomID] += reservePerCall
+	b.spent += amount
+	b.matches[roomID] += amount
 	if err := b.save(); err != nil {
 		b.failed = true
 		slog.Error("レンタル利用量を保存できないため受付を停止します", "error", err)
@@ -153,12 +160,12 @@ func (b *Budget) Reserve(roomID string) (func(usage), error) {
 			if b.day != day {
 				return
 			}
-			cost := reservePerCall
+			cost := amount
 			if u.Known && u.InputTokens >= 0 && u.OutputTokens >= 0 {
 				cost = float64(u.InputTokens)*costPerInputToken + float64(u.OutputTokens)*costPerOutputToken
 			}
-			b.spent = math.Max(0, b.spent+cost-reservePerCall)
-			b.matches[roomID] = math.Max(0, b.matches[roomID]+cost-reservePerCall)
+			b.spent = math.Max(0, b.spent+cost-amount)
+			b.matches[roomID] = math.Max(0, b.matches[roomID]+cost-amount)
 			if err := b.save(); err != nil {
 				b.failed = true
 				slog.Error("レンタル利用量の保存に失敗しました", "error", err)

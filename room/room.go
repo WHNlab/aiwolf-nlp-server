@@ -48,6 +48,12 @@ var (
 	ErrSeatNotClaimable  = errors.New("この席は利用できません")
 	ErrRentalUnavailable = errors.New("レンタルAIは現在利用できません")
 	ErrSkillTooLong      = errors.New("カスタムSKILLは200文字以内で入力してください")
+
+	ErrRoomExpired              = errors.New("開始期限が切れたためルームを閉じました")
+	ErrRentalReservationExpired = errors.New("このルームのレンタルAI予約期限が切れています。新しいルームを作成してください")
+	ErrTooManyRooms             = errors.New("ルーム数が上限に達しています。しばらく待ってから作成してください")
+	ErrAdviceRateLimited        = errors.New("助言の送信が多すぎます。1分ほど待ってから送ってください")
+	ErrAdviceLimit              = errors.New("この試合で送れる助言の上限に達しました")
 )
 
 const (
@@ -82,6 +88,9 @@ type Seat struct {
 	RentalState   string // preparing / ready / playing / degraded / finished / failed
 	RentalError   string // 所有者向けの簡潔な失敗理由
 	InternalToken string // 内部ワーカー専用トークン。外部接続を拒否するための第二キー
+
+	adviceTimes []time.Time // 直近の助言送信時刻（頻度制限用）
+	adviceCount int         // この試合で送った助言の件数
 }
 
 // Member はルームへ入室した人間の記録。
@@ -149,6 +158,8 @@ type Room struct {
 	startedAt        time.Time
 	createdAt        time.Time
 	finishedAt       time.Time
+	closedAt         time.Time
+	rentalDeadline   time.Time // 最初のレンタル予約で決め、席の取り直しでは延ばさない
 	archived         bool
 	archivedRoles    map[string]int
 	subs             map[int]*subscriber
@@ -163,6 +174,8 @@ type Session struct {
 	UserID  string
 	Name    string
 	Created time.Time
+
+	lastSeen time.Time
 }
 
 // sortedSeats は席順をID順に安定化する。呼び出し側が r.mu を持つ。

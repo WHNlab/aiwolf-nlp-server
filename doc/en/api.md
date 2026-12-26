@@ -80,6 +80,15 @@ Completed and aborted matches retain publicly viewable events and seat informati
 
 When execution or attack confirms a death, the seat status, owner perspective, and advice permission update with that event. A successfully guarded agent remains alive.
 
+### Room expiry and limits
+
+- A waiting room closes one hour after creation. A room with a rental AI seat closes ten minutes after its first rental reservation (re-reserving does not extend it, and no new rental can be reserved after that deadline). Closing discards invitation tokens, disconnects agents, and sets `abort_reason`. Closed rooms are removed five minutes later.
+- Leaving a seat revokes its invitation token; the next user gets a new one. Agents cannot connect to a seat nobody owns.
+- Room creation is limited to 30 per ten minutes per client IP (429 when exceeded). `X-Forwarded-For` is not consulted, so **behind a reverse proxy all users share this limit**. Add a per-IP limit in the proxy if needed.
+- At most 100 waiting or running rooms can exist (503), and each room accepts 100 event stream connections (429).
+- Advice is limited to 1000 characters per message, 5 messages per minute and 50 per match for each seat (429). A rental AI keeps the newest 10 unread messages (4000 characters in total) until it generates a response successfully.
+- A session that belongs to no room is discarded after 24 idle hours.
+
 ## Endpoint Details
 
 ### GET /api/v1/healthz

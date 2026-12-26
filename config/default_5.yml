@@ -36,8 +36,8 @@ game:
     max_skip: 0
   whisper:
     max_count:
-      per_agent: 0
-      per_day: 0
+      per_agent: 4
+      per_day: 12
     max_length:
       count_in_word: false
       count_spaces: false

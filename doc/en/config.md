@@ -86,6 +86,8 @@ For the same reason, `/realtime` and `/tts` are not published either.
 
 ### whisper (Whisper Phase Settings)
 
+The Web UI creates 5, 9, or 13 player rooms by changing only the player count, so the distributed 5-player configs also set `whisper.max_count` (a 5-player game has one werewolf, so no whisper takes place).
+
 Same as the [talk (Talk Phase Settings)](#talk-talk-phase-settings).
 
 ### vote (Voting Phase Settings)

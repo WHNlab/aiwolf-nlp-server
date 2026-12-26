@@ -1,0 +1,51 @@
+package room
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/aiwolfdial/aiwolf-nlp-server/model"
+)
+
+// Webは人数だけを差し替えるため、人狼が複数の人数を選べる設定には囁き回数が必要。
+func TestDistributedConfigsAllowWhisperForMultipleWerewolves(t *testing.T) {
+	paths, err := filepath.Glob("../config/*.yml")
+	if err != nil || len(paths) == 0 {
+		t.Fatal("設定ファイルがありません", err)
+	}
+	for _, path := range paths {
+		cfg, err := model.LoadFromPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for count, roles := range cfg.Logic.Roles {
+			if roles["WEREWOLF"] < 2 {
+				continue
+			}
+			whisper := cfg.Game.Whisper.MaxCount
+			if whisper.PerAgent <= 0 || whisper.PerDay <= 0 {
+				t.Errorf("%s: %d人村で囁けません per_agent=%d per_day=%d", path, count, whisper.PerAgent, whisper.PerDay)
+			}
+		}
+	}
+}
+
+func TestPublicWSURLDefaultsToEmpty(t *testing.T) {
+	compose, err := os.ReadFile("../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(compose), `PUBLIC_WS_URL: "${PUBLIC_WS_URL-}"`) {
+		t.Error("Composeの公開WS URLの既定が空ではありません")
+	}
+	env, err := os.ReadFile("../config/example.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if regexp.MustCompile(`(?m)^\s*PUBLIC_WS_URL=\S`).Match(env) {
+		t.Error("example.envが公開WS URLを設定しています")
+	}
+}
