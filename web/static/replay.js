@@ -155,7 +155,7 @@ export function replayFrame(room, timeline, pos, god) {
   view.abort_reason = view.win_side = undefined;
   view.seats.forEach((seat,i) => {
     seat.role = god ? room.seats[i].role : '';
-    seat.rental_error = seat.rental_state = '';
+    seat.rental_error = seat.rental_state = seat.substitute = '';
   });
   if (god) return {room:view, events};
   const visible = events.filter(e => ['game_start','talk','day','execute','attack'].includes(e.type))

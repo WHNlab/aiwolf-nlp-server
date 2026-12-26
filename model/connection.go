@@ -38,11 +38,13 @@ var PongTimeout = 75 * time.Second
 // SeatContext はルーム参加席と接続を結びつけるメタ情報。
 // Webモードの /ws?seat_token=... で接続したエージェントにのみ設定される。
 type SeatContext struct {
-	RoomID    string
-	SeatID    string
-	BotName   string
-	KeyPhrase string
-	Inbox     *OwnerInbox
+	RoomID       string
+	SeatID       string
+	BotName      string
+	KeyPhrase    string
+	Inbox        *OwnerInbox
+	ViewerURL    string
+	OnDisconnect func() Responder `json:"-"`
 }
 
 // OwnerInbox は人間ユーザーからの助言を詰む箱。

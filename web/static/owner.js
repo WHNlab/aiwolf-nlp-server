@@ -6,8 +6,13 @@ import { play } from './sound.js?v=__ASSET_VERSION__';
 export function rightPanelHtml(data) {
   const v = data.viewer;
   const p = data.private_agent;
-  const myRental = data.seats.find(s => s.is_mine && s.source === 'rental');
+  const mine = data.seats.find(s => s.is_mine);
+  const myRental = mine?.source === 'rental' && mine;
   let html = '';
+  if (mine?.substitute && !data.replaying) {
+    html += `<section class="paper panel handoff" role="status"><h3>${mine.substitute === 'rental' ? 'レンタルAI' : '自動代打'}に交代しました</h3>
+      <p class="field-hint">同じ役職で試合を続けます。自分のAIの再接続・助言はできません。この試合は勝率の集計から外れます。</p></section>`;
+  }
   if (myRental?.rental_error && !['waiting', 'starting'].includes(data.status)) {
     html += `<div class="paper panel rental-error"><h3>レンタルAIの状態</h3><p class="field-hint">${escapeHtml(myRental.rental_error)}</p></div>`;
   }
@@ -43,7 +48,14 @@ export function rightPanelHtml(data) {
   if (data.status === 'waiting' || data.status === 'starting') {
     html += `<div class="paper panel public-link"><h3>🔗 友達に渡すURL</h3><p>${data.is_public ? '公開ルームの招待リンクです。' : '非公開ルームです。招待する人だけに共有してください。'}</p><button class="btn" id="btn-share">招待URLをコピー</button></div>` + inviteHtml(data);
   }
-  if (data.status === 'running' && !data.replaying) html += avatarControls(data) + museHtml(data);
+  if (data.status === 'running' && !data.replaying) {
+    html += avatarControls(data) + museHtml(data);
+    if (mine?.alive && !mine.substitute && !myRental) {
+      html += `<section class="paper panel handoff"><h3>途中で抜けるとき</h3>
+        <p class="field-hint">観戦画面を閉じても AI は接続を続けます。操作を代打に任せると、この試合は勝率に含まれません。</p>
+        <button class="btn btn--small" type="button" id="handoff">代打に任せて退出</button></section>`;
+    }
+  }
   return html || `<div class="paper panel"><span class="owner-eyebrow">SPECTATOR</span><h3>${data.viewer.view_mode === 'omniscient' ? '神視点で観戦中' : '公開視点で観戦中'}</h3><p class="field-hint">席を選ぶと参加者の詳細、履歴からこれまでの会話を確認できます。</p></div>`;
 }
 
@@ -92,6 +104,17 @@ function inviteHtml(data) {
 export function bindOwner(data) {
   bindMuse(data);
   if (data.status === 'running') bindAvatar(data);
+  const handoff = $('#handoff');
+  if (handoff) handoff.onclick = async () => {
+    if (!window.confirm('この試合の操作を代打に任せて退出しますか？ 自分のAIには戻せません。写真は削除され、試合は続きます。')) return;
+    handoff.disabled = true;
+    try {
+      await api(`/api/v1/rooms/${data.room_id}/leave`, {method:'POST',body:'{}'});
+      if (state.room?.room_id !== data.room_id) return;
+      location.hash = '#/';
+      toast('代打に任せて退出しました');
+    } catch (e) { toast(e.message); handoff.disabled = false; }
+  };
   const cf = $('#consult-form');
   if (cf && state.pendingAdvice) {
     $('button', cf).disabled = true;

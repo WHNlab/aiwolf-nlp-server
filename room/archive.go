@@ -25,6 +25,7 @@ type replaySeat struct {
 	Role       string `json:"role"`
 	Connected  bool   `json:"connected"`
 	Expression string `json:"expression,omitempty"`
+	Substitute string `json:"substitute,omitempty"`
 }
 
 // replayFile にCookie・接続トークン・個別相談を含めない。
@@ -126,7 +127,7 @@ func (m *Manager) InitArchive() error {
 		for _, seat := range saved.Seats {
 			r.Seats = append(r.Seats, &Seat{ID: seat.ID, UserName: seat.UserName, Team: seat.Team,
 				GameName: seat.GameName, AgentIdx: seat.AgentIdx, Alive: seat.Alive,
-				Role: seat.Role, Connected: seat.Connected, Expression: seat.Expression})
+				Role: seat.Role, Connected: seat.Connected, Expression: seat.Expression, Substitute: seat.Substitute})
 		}
 		if r.seq == 0 {
 			// seq 未記録の旧ファイルだけ、末尾のseqを取るため一度展開する。
@@ -221,7 +222,7 @@ func (m *Manager) saveReplay(r *Room) error {
 	for _, s := range r.Seats {
 		saved.Seats = append(saved.Seats, replaySeat{ID: s.ID, UserName: s.UserName,
 			Team: s.Team, GameName: s.GameName, AgentIdx: s.AgentIdx,
-			Alive: s.Alive, Role: s.Role, Connected: s.Connected, Expression: s.Expression})
+			Alive: s.Alive, Role: s.Role, Connected: s.Connected, Expression: s.Expression, Substitute: s.Substitute})
 	}
 	for _, e := range r.Events {
 		if r.canSee(e, nil) {

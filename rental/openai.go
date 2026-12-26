@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 )
 
 const (
@@ -40,9 +42,10 @@ func newOpenAIClient(apiKey string) *openAIClient {
 
 // genOutput はStructured Outputsで検証済みの応答。speechかtargetのどちらかが入る。
 type genOutput struct {
-	speech string
-	target string
-	note   string
+	speech     string
+	expression string
+	target     string
+	note       string
 }
 
 type usage struct {
@@ -60,7 +63,7 @@ type jsonSchema struct {
 }
 
 // schemaFor は要求種別に応じたスキーマを返す。
-// 発言系は {"speech","note"}、対象系は {"target","note"}（targetは候補enum）。
+// 表情は公開発言だけに許可し、対象指定には候補の列挙を使う。
 func schemaFor(request string, candidates []string) jsonSchema {
 	noteProp := map[string]any{
 		"type":        "string",
@@ -68,21 +71,18 @@ func schemaFor(request string, candidates []string) jsonSchema {
 	}
 	switch request {
 	case "TALK", "WHISPER":
+		props := map[string]any{
+			"speech": map[string]any{"type": "string", "description": "ゲームに返す発言本文。発言を終えるときは Over、飛ばすときは Skip。"},
+			"note":   noteProp,
+		}
+		required := []string{"speech", "note"}
+		if request == "TALK" {
+			props["expression"] = map[string]any{"type": "string", "enum": model.Expressions(), "description": "公開発言に合う表情を1つ選ぶ。秘密の役職に言及しない。"}
+			required = append(required, "expression")
+		}
 		return jsonSchema{
-			Name:   "wolf_speech",
-			Strict: true,
-			Schema: map[string]any{
-				"type":                 "object",
-				"additionalProperties": false,
-				"properties": map[string]any{
-					"speech": map[string]any{
-						"type":        "string",
-						"description": "ゲームに返す発言本文。発言を終えるときは Over、発言を飛ばすときは Skip。",
-					},
-					"note": noteProp,
-				},
-				"required": []string{"speech", "note"},
-			},
+			Name: "wolf_speech", Strict: true,
+			Schema: map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": required},
 		}
 	default:
 		enum := append([]string{}, candidates...)
@@ -295,7 +295,7 @@ func parseRetryAfter(v string) time.Duration {
 // parseOutput は必須キー・型・対象候補を検証し、不正な出力を成功として扱わない。
 func parseOutput(text string, schema jsonSchema) *genOutput {
 	var m map[string]any
-	if json.Unmarshal([]byte(text), &m) != nil || len(m) != 2 {
+	if json.Unmarshal([]byte(text), &m) != nil || len(m) < 2 || len(m) > 3 {
 		return nil
 	}
 	note, ok := m["note"].(string)
@@ -303,6 +303,14 @@ func parseOutput(text string, schema jsonSchema) *genOutput {
 		return nil
 	}
 	out := &genOutput{note: note}
+	if len(m) == 3 {
+		props, _ := schema.Schema["properties"].(map[string]any)
+		expression, _ := m["expression"].(string)
+		if props["expression"] == nil || !model.ValidExpression(expression) {
+			return nil
+		}
+		out.expression = expression
+	}
 	if schema.Name == "wolf_speech" {
 		v, ok := m["speech"].(string)
 		if !ok || strings.TrimSpace(v) == "" {

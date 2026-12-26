@@ -94,6 +94,7 @@ type Seat struct {
 	player      store.PlayerRef
 	statsFailed bool
 	Substitute  string
+	responder   model.Responder
 	// レンタルAI用のメタ情報。Source=="rental" の席は内部ワーカーが接続する。
 	Source        string // "external"（既定）または "rental"
 	RentalName    string // ユーザーが付けたAI名
@@ -368,7 +369,7 @@ func (r *Room) project(sess *Session, private bool) map[string]any {
 	if sess != nil {
 		if seat := r.seatByUser(sess.UserID); seat != nil {
 			mySeatID = seat.ID
-			canConsult = r.Status == StatusRunning && seat.Alive
+			canConsult = r.Status == StatusRunning && seat.Alive && seat.Substitute == ""
 		}
 	}
 	seats := make([]map[string]any, 0, len(r.Seats))
@@ -383,6 +384,10 @@ func (r *Room) project(sess *Session, private bool) map[string]any {
 			"is_mine":    sess != nil && s.UserID == sess.UserID,
 			"is_managed": sess != nil && s.ManagedBy == sess.UserID,
 			"source":     s.Source,
+		}
+		// 公開中に交代した時刻を漏らすと、夜の行動から役職を推測できてしまう。
+		if s.Substitute != "" && (r.Status != StatusRunning || sess != nil && s.UserID == sess.UserID) {
+			entry["substitute"] = s.Substitute
 		}
 		if sess != nil && sess.UserID == s.UserID && s.statsFailed {
 			entry["stats_failed"] = true
@@ -635,7 +640,7 @@ func (r *Room) InviteFor(sess *Session, wsBase, webOrigin string) map[string]any
 	if seat == nil {
 		return nil
 	}
-	if seat.Source == "rental" {
+	if seat.Source == "rental" || seat.Substitute != "" || r.Status != StatusWaiting {
 		// レンタル席はサーバ内ワーカーが制御するため、接続情報は提供しない。
 		return nil
 	}
@@ -674,7 +679,7 @@ func (r *Room) AgentSeat(sess *Session) (token string, rules map[string]any, wai
 		return "", nil, false
 	}
 	seat := r.seatByUser(sess.UserID)
-	if seat == nil || seat.Source == "rental" {
+	if seat == nil || seat.Source == "rental" || seat.Substitute != "" {
 		return "", nil, false
 	}
 	return seat.Token, map[string]any{"mode": r.modeName(), "agent_count": r.AgentCnt, "role_num_map": r.roleMap()}, r.Status == StatusWaiting

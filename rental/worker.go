@@ -359,29 +359,29 @@ func (w *worker) send(text string) {
 	}
 }
 
-// sendResponse は応答本文と所有者向けメモを {"response","note"} で返す。
-func (w *worker) sendResponse(text, note string) {
-	if note == "" {
-		w.send(text)
-		return
+type decision struct {
+	Text       string `json:"response"`
+	Note       string `json:"note,omitempty"`
+	Expression string `json:"expression,omitempty"`
+}
+
+func (d decision) encode() string {
+	if d.Note == "" && d.Expression == "" && !strings.HasPrefix(strings.TrimSpace(d.Text), "{") {
+		return d.Text
 	}
-	payload, err := json.Marshal(map[string]string{"response": text, "note": note})
-	if err != nil {
-		w.send(text)
-		return
-	}
-	w.mu.Lock()
-	conn := w.conn
-	w.mu.Unlock()
-	if conn != nil {
-		if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
-			slog.Warn("レンタルAIの応答送信に失敗しました", "room", w.room.ID, "error", err)
-		}
+	data, _ := json.Marshal(d)
+	return string(data)
+}
+
+func (w *worker) act(request string) {
+	d := w.decide(request)
+	if d.Text != "" {
+		w.send(d.encode())
 	}
 }
 
-// act は要求への応答を生成して送信する。失敗時は合法な代替応答を1回だけ返す。
-func (w *worker) act(request string) {
+// WebSocketのレンタル席と対戦中の代打で期限・予算・対象検証を共通にする。
+func (w *worker) decide(request string) decision {
 	w.mu.Lock()
 	setting := w.setting
 	degraded := w.degraded
@@ -414,7 +414,7 @@ func (w *worker) act(request string) {
 			}
 		}
 		if w.ctx.Err() != nil {
-			return
+			return decision{}
 		}
 		w.mu.Lock()
 		if err != nil {
@@ -435,7 +435,7 @@ func (w *worker) act(request string) {
 				if speech != strings.TrimSpace(out.speech) && speech != "Over" {
 					note = "発言が長かったため、文字数上限に合わせて短くしました。 " + note
 				}
-				w.sendResponse(speech, validNote(note))
+				return decision{Text: speech, Note: validNote(note), Expression: out.expression}
 			} else {
 				candidates := w.targets(request)
 				target := strings.TrimSpace(out.target)
@@ -443,9 +443,8 @@ func (w *worker) act(request string) {
 				if !slices.Contains(candidates, target) && len(candidates) > 0 && !(request == "ATTACK" && setting.AttackVote.AllowNoTarget && target == "None") {
 					target = w.pickFallback(candidates)
 				}
-				w.sendResponse(validTarget(target, candidates, request, &setting), validNote(out.note))
+				return decision{Text: validTarget(target, candidates, request, &setting), Note: validNote(out.note)}
 			}
-			return
 		}
 		// 共有済みの障害を記録し直すと、停止期限が延び続ける。
 		if !cached {
@@ -469,18 +468,15 @@ func (w *worker) act(request string) {
 	if request == "TALK" || request == "WHISPER" {
 		// Overはその日の残り発言を失うため、固定した後だけ返す。
 		if degraded {
-			w.send("Over")
-		} else {
-			w.send(fallbackSpeech(speechRulesFor(&setting, request, remainLength), remainSkip))
+			return decision{Text: "Over"}
 		}
-		return
+		return decision{Text: fallbackSpeech(speechRulesFor(&setting, request, remainLength), remainSkip)}
 	}
 	cands := w.targets(request)
 	if len(cands) == 0 {
-		w.send("None")
-		return
+		return decision{Text: "None"}
 	}
-	w.send(w.pickFallback(cands))
+	return decision{Text: w.pickFallback(cands)}
 }
 
 // pickFallback は代替の対象を選ぶ。自己投票が許可されていても、他に候補があれば自分は選ばない。

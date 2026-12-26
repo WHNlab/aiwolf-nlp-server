@@ -100,6 +100,15 @@ func (m *Manager) closeRoomLocked(r *Room, reason string) {
 // releaseGameLocked は終了した試合のゲームと接続を手放す。記録は30日残るため。r.mu 保持中に呼ぶ。
 func (m *Manager) releaseGameLocked(r *Room) {
 	r.game = nil
+	for _, seat := range r.Seats {
+		if seat.Substitute == "rental" {
+			m.rentalDriver().Detach(seat)
+		}
+		seat.responder = nil
+	}
+	if driver, ok := m.rentalDriver().(substituteDriver); ok {
+		driver.EndMatch(r.ID)
+	}
 	m.releaseSeatsLocked(r)
 }
 

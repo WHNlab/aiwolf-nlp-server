@@ -197,3 +197,17 @@ test('勝率は0試合と全敗を区別し、Museに渡す案内ではキーを
   assert.equal(text.match(/stats_secret/g).length,1);
   assert.doesNotMatch(text, /https:\/\/\S*stats_secret/);
 });
+
+test('対戦中の代打への交代は生存中の自席だけで操作でき、交代後は案内と再接続を隠す', () => {
+  const seat = {is_mine:true,source:'external',alive:true,game_name:'ミナ'};
+  const room = {status:'running',viewer:{},seats:[seat]};
+  assert.match(rightPanelHtml(room), /id="handoff"/);
+  assert.doesNotMatch(rightPanelHtml({...room,replaying:true}), /id="handoff"/);
+  seat.alive = false;
+  assert.doesNotMatch(rightPanelHtml(room), /id="handoff"/);
+  seat.alive = true;
+  seat.substitute = 'local';
+  assert.match(rightPanelHtml(room), /自動代打に交代/);
+  assert.doesNotMatch(rightPanelHtml(room), /id="handoff"|id="btn-muse"|id="consult-form"/);
+  assert.match(resultHtml({...room,status:'finished'}), /途中から代打 · ミナ/);
+});

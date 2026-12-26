@@ -140,6 +140,7 @@ func (g *Game) requestWithExpression(agent *model.Agent, request model.Request) 
 		packet = model.Packet{Request: &request, Info: &info, Setting: g.setting.Snapshot()}
 		if request == model.R_INITIALIZE {
 			packet.Info.Profile = agent.ProfileDescription
+			packet.Info.ViewerURL = agent.ViewerURL
 		}
 	case model.R_VOTE, model.R_DIVINE, model.R_GUARD:
 		packet = model.Packet{Request: &request, Info: &info}

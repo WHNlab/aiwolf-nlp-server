@@ -340,8 +340,8 @@ function renderCurrentSpeech() {
 
 function updateOwnerPanel(data) {
   const ui = matchUI;
-  const ownerRental = data.seats.find(s => s.is_mine && s.source === 'rental');
-  const key = JSON.stringify([data.viewer, data.private_agent, data.status, data.seats.find(s => s.is_mine)?.avatar_url, data.seats.find(s => s.is_mine)?.expression, data.seats.find(s => s.is_mine)?.connected, ownerRental?.rental_state, ownerRental?.rental_error, ownerRental?.rental_name, ownerRental?.rental_skill]);
+  const mine = data.seats.find(s => s.is_mine);
+  const key = JSON.stringify([data.viewer, data.private_agent, data.status, mine?.avatar_url, mine?.expression, mine?.connected, mine?.substitute, mine?.alive, mine?.rental_state, mine?.rental_error, mine?.rental_name, mine?.rental_skill]);
   if (key !== ui.ownerKey && !(state.composingField && $('#owner-panel').contains(state.composingField))) {
     const panel = $('#owner-panel');
     const values = Object.fromEntries([...panel.querySelectorAll('input[name], textarea[name]')].map(field => [field.name, field.value]));

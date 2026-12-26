@@ -211,6 +211,7 @@ The structure that contains information about the current state of the game with
 - remain_count (int | None): The maximum number of remaining possible talk or whisper requests (only for `TALK` or `WHISPER` requests).
 - remain_length (int | None): The maximum number of characters that can be consumed by remaining talk or whisper requests, excluding the minimum character count. If no limit, set to None.
 - remain_skip (int | None): The number of remaining skips allowed for talk or whisper requests (only for `TALK` or `WHISPER` requests).
+- viewer_url (str | None): Human viewing link in INITIALIZE for rooms with a configured public Web URL. Pass it to the owner immediately. It contains no seat credentials.
 - key_phrase (str | None): A key phrase included only for agents that joined a room. It exists for compatibility with legacy clients. The current Web UI has no input for it; the perspective of your own agent opens automatically with your room session.
 - owner_messages (list[str] | None): A list of advice messages from the owner, included only for agents that joined a room. All unread messages at the time of sending are delivered together.
 

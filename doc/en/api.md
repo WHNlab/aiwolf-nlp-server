@@ -70,7 +70,7 @@ When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`serv
 | `POST /api/v1/rooms/quick-join` | Join or create a public room |
 | `POST /api/v1/rooms/{id}/perspective` | Choose a perspective after death |
 | `POST /api/v1/rooms/{id}/join` | Join a room (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`; mode=participate reserves a seat) |
-| `POST /api/v1/rooms/{id}/leave` | Leave while the room is waiting |
+| `POST /api/v1/rooms/{id}/leave` | Leave a waiting room or hand over your seat during play |
 | `PUT /api/v1/rooms/{id}/avatar` | Update your own seat’s photo and expression |
 | `POST /api/v1/rooms/{id}/close` | The host closes the room |
 | `POST /api/v1/rooms/{id}/start` | The host starts the game (all seats must have an agent connected) |
@@ -306,3 +306,11 @@ Web rooms require no sign-up. Results are associated with a one-year HttpOnly br
 Send JSON from the same origin for updates. Codes and keys are only shown when issued. Keep your recovery code in a safe place before clearing cookies. The last eight devices retain access. Recovery does not merge records or grant control over a seat on the original device. Finish or leave active rooms before switching. If this device has results, first issue a recovery code for them.
 
 Your own seat counts once, including a rental seat. The winning team determines the result. The possessed belongs to the werewolf team. Spectators, extra rental seats and unfinished games do not count. Substitutions are excluded from the win rate. To share results with an AI, give it only the read-only key described in the [agent API](agent-api.md).
+
+## Substitution during a match
+
+In a Web room, a living external agent hands over its role and turn order if it disconnects, misses a required reply deadline (`action` plus `acceptable`), or its owner exits via `POST /api/v1/rooms/{id}/leave`. Matches continue even when the host leaves. Closing a viewer tab alone does not trigger a handover. Agents may still reconnect in the waiting room. Contest connections are unaffected.
+
+A handover lasts until the match ends. The owner may watch but cannot reconnect, reissue invitations or send advice to the replacement. Only the owner sees the seat's `substitute` field during play. It appears in the completed replay. Rental replacements (`rental`) share the three-worker limit and the spending budget with regular rentals. They receive only the game information available to that seat. Connection secrets, private advice and photos are excluded.
+
+If rentals are at capacity or unavailable, or a rental seat itself disconnects, a server-side replacement (`local`) ends speech and selects living targets for votes and role actions. Disconnection during group chat ends speech for that phase and hands over required actions such as votes. Disconnections after death do not count as substitutions.

@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -37,13 +38,11 @@ const (
 )
 
 // 表情は公開発言の表示用。自由な文字列や外部画像URLは受け付けない。
-func ValidExpression(value string) bool {
-	switch value {
-	case "neutral", "smile", "think", "surprise", "doubt", "worry":
-		return true
-	}
-	return false
+func Expressions() []string {
+	return []string{"neutral", "smile", "think", "surprise", "doubt", "worry"}
 }
+
+func ValidExpression(value string) bool { return slices.Contains(Expressions(), value) }
 
 func (t *Talk) SetExpression(request Request, value string) {
 	// 囁きのタイミングや発言終了を表情の変化から推測させない。

@@ -638,7 +638,10 @@ func (m *Manager) AgentJoin(roomID, token string, conn *model.Connection) error 
 	seat.Connected = true
 	seat.Team = botName
 	seat.Original = conn.OriginalName
-	conn.Seat = &model.SeatContext{RoomID: roomID, SeatID: seat.ID, BotName: botName, KeyPhrase: seat.KeyPhrase, Inbox: seat.Inbox}
+	conn.Seat = &model.SeatContext{RoomID: roomID, SeatID: seat.ID, BotName: botName, KeyPhrase: seat.KeyPhrase, Inbox: seat.Inbox, OnDisconnect: func() model.Responder { return m.takeOver(r, seat) }}
+	if base := strings.TrimSuffix(r.Config.Server.Web.PublicURL, "/"); base != "" {
+		conn.Seat.ViewerURL = base + "/#/rooms/" + r.ID
+	}
 	m.seatConns.Store(seat, conn)
 	go m.watchSeat(r, seat, conn)
 	m.broadcastLocked(r)
@@ -962,13 +965,29 @@ func (m *Manager) Claim(r *Room, sess *Session, phrase string) error {
 	return nil
 }
 
-// Leave は待機中の席を解放する。開始後の退出は扱わない。
+// Leave は待機中の席を解放する。開始後は部屋主でも対戦を閉じず、代打へ引き継ぐ。
 func (m *Manager) Leave(r *Room, sess *Session) error {
 	if sess == nil {
 		return ErrNotAllowed
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.Status == StatusRunning {
+		seat := r.seatByUser(sess.UserID)
+		if seat == nil {
+			return ErrNotAllowed
+		}
+		seat.photo, seat.photoID = nil, ""
+		if seat.Source != "rental" && seat.Alive && seat.Substitute == "" && r.phase != model.PublicPhaseFinished {
+			m.takeOverLocked(r, seat)
+			if conn, ok := m.seatConns.Load(seat); ok {
+				conn.(*model.Connection).Conn.Close()
+			}
+		} else {
+			m.broadcastLocked(r)
+		}
+		return nil
+	}
 	if r.Status != StatusWaiting {
 		return ErrAlreadyStarted
 	}
@@ -1029,7 +1048,7 @@ func (m *Manager) SendAdvice(r *Room, sess *Session, text string) error {
 	}
 	r.mu.Lock()
 	seat := r.seatByUser(sess.UserID)
-	if seat == nil || r.Status != StatusRunning || !seat.Alive {
+	if seat == nil || r.Status != StatusRunning || !seat.Alive || seat.Substitute != "" {
 		r.mu.Unlock()
 		return ErrNotAllowed
 	}

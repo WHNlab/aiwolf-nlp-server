@@ -78,7 +78,12 @@ func (s *CommunicationSession) runFreeform() {
 				// HasErrorを書くのはこの消費goroutineだけにし、*agent の読み取りとの競合を防ぐ。
 				// 切断通知は発言と同じチャネルで届くため、直前の発言より先に処理されない。
 				if submission.Disconnected || submission.Err != nil {
-					submission.Agent.HasError = true
+					if submission.Agent.TakeOver() {
+						// 自由発言はこのフェーズで打ち切り、次の投票・役職行動から代打に渡す。
+						s.remainCountMap[submission.Agent] = 0
+					} else {
+						submission.Agent.HasError = true
+					}
 				} else {
 					// 発言が拒否されても所有者へのnoteは必ず届ける
 					if submission.Note != "" {
@@ -112,7 +117,7 @@ func (s *CommunicationSession) runFreeform() {
 	for _, agent := range s.agents {
 		select {
 		case <-agent.Done():
-			agent.HasError = true
+			agent.HasError = !agent.TakeOver()
 		default:
 		}
 		agent.DrainMessages()

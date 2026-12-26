@@ -96,6 +96,7 @@ func (s *Server) roomView(r *room.Room, sess *room.Session) map[string]any {
 		}
 	}
 	if s.agents != nil && viewer["own_seat"] != "" {
+		viewer["can_invite_agent"] = false
 		if seat, _, waiting := r.AgentSeat(sess); seat != "" {
 			id, active := s.agents.Status(seat)
 			viewer["agent_invite_id"] = id
