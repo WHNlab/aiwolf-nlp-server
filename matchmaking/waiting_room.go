@@ -35,6 +35,80 @@ func (wr *WaitingRoom) AddConnection(team string, connection model.Connection) {
 	wr.mu.Unlock()
 
 	slog.Info("新しいクライアントが待機部屋に追加されました", "team", team, "remote_addr", connection.Conn.RemoteAddr().String())
+
+	// 待機中に切断された接続はマッチの成立計算を腐らせるため、切断を監視して部屋から除く。
+	// 監視の開始はStoreの後にし、追加前に切断済みの接続も確実に拾う。
+	wr.watchDone(team, connection)
+}
+
+func (wr *WaitingRoom) watchDone(team string, connection model.Connection) {
+	done := connection.Done()
+	if done == nil {
+		// テスト等で手組みされた接続には読み取りgoroutineがなく、doneも閉じない
+		return
+	}
+	go func() {
+		<-done
+		wr.mu.Lock()
+		defer wr.mu.Unlock()
+		value, exists := wr.connections.Load(team)
+		if !exists {
+			return
+		}
+		connections := value.([]model.Connection)
+		remaining := make([]model.Connection, 0, len(connections))
+		found := false
+		for _, c := range connections {
+			if c.Conn == connection.Conn {
+				found = true
+				continue
+			}
+			remaining = append(remaining, c)
+		}
+		// 取り出し済みの接続はゲーム側が閉じるため触らない
+		if !found {
+			return
+		}
+		connection.Conn.Close()
+		if len(remaining) > 0 {
+			wr.connections.Store(team, remaining)
+		} else {
+			wr.connections.Delete(team)
+		}
+		slog.Info("切断された接続を待機部屋から削除しました", "team", team)
+	}()
+}
+
+// aliveConnections は切断済みの接続を部屋から取り除いた待機リストを返す。
+// 呼び出し元はwr.muを保持していること。取り出し時に腐った接続を渡さないための掃除。
+func (wr *WaitingRoom) aliveConnections(team string) []model.Connection {
+	value, exists := wr.connections.Load(team)
+	if !exists {
+		return nil
+	}
+	connections := value.([]model.Connection)
+	alive := make([]model.Connection, 0, len(connections))
+	for _, c := range connections {
+		done := c.Done()
+		if done == nil {
+			alive = append(alive, c)
+			continue
+		}
+		select {
+		case <-done:
+			c.Conn.Close()
+		default:
+			alive = append(alive, c)
+		}
+	}
+	if len(alive) != len(connections) {
+		if len(alive) > 0 {
+			wr.connections.Store(team, alive)
+		} else {
+			wr.connections.Delete(team)
+		}
+	}
+	return alive
 }
 
 // 待機中のチーム名を返す。マッチオプティマイザへのチーム登録に使う。
@@ -47,65 +121,52 @@ func (wr *WaitingRoom) Teams() []string {
 	return teams
 }
 
-func (wr *WaitingRoom) GetConnectionsWithMatchOptimizer(matches []map[model.Role][]string) (map[model.Role][]model.Connection, error) {
+// TakeConnectionsIfReady はマッチに必要な接続をまとめて取り出す。
+// 同一チームが複数枠に出る場合もあるため、マッチ全体でチーム毎の必要数を数え、
+// 生存接続が足りてから取り出す。検証途中で失敗しても接続を失わない。
+func (wr *WaitingRoom) TakeConnectionsIfReady(match map[model.Role][]string) (map[model.Role][]model.Connection, bool) {
 	wr.mu.Lock()
 	defer wr.mu.Unlock()
-	var roleMapConns = make(map[model.Role][]model.Connection)
 
-	if len(matches) == 0 {
-		return nil, errors.New("スケジュールされたマッチがありません")
-	}
-
-	readyMatch := map[model.Role][]string{}
-	for _, match := range matches {
-		isMatchReady := true
-		for _, teams := range match {
-			for _, team := range teams {
-				value, exists := wr.connections.Load(team)
-				if !exists {
-					isMatchReady = false
-					break
-				}
-				connections := value.([]model.Connection)
-				if len(connections) == 0 {
-					isMatchReady = false
-					break
-				}
+	needed := make(map[string]int)
+	for _, teams := range match {
+		for _, team := range teams {
+			if team == "" {
+				// 未登録チームはマッチを成立させない
+				return nil, false
 			}
-			if !isMatchReady {
-				break
-			}
-		}
-
-		if isMatchReady {
-			readyMatch = match
-			break
+			needed[team]++
 		}
 	}
 
-	if len(readyMatch) == 0 {
-		return nil, errors.New("スケジュールされたマッチ内に不足しているチームがあります")
+	alive := make(map[string][]model.Connection, len(needed))
+	for team, count := range needed {
+		conns := wr.aliveConnections(team)
+		if len(conns) < count {
+			return nil, false
+		}
+		alive[team] = conns
+	}
+
+	roleMapConns := make(map[model.Role][]model.Connection)
+	cursors := make(map[string]int, len(needed))
+	for role, teams := range match {
+		for _, team := range teams {
+			i := cursors[team]
+			cursors[team] = i + 1
+			roleMapConns[role] = append(roleMapConns[role], alive[team][i])
+		}
+	}
+	for team, taken := range cursors {
+		rest := alive[team][taken:]
+		if len(rest) > 0 {
+			wr.connections.Store(team, rest)
+		} else {
+			wr.connections.Delete(team)
+		}
 	}
 	slog.Info("スケジュールされたマッチの接続を取得しました")
-
-	for role, teams := range readyMatch {
-		for _, team := range teams {
-			value, exists := wr.connections.Load(team)
-			if !exists {
-				continue
-			}
-			connections := value.([]model.Connection)
-
-			roleMapConns[role] = append(roleMapConns[role], connections[0])
-
-			if len(connections) > 1 {
-				wr.connections.Store(team, connections[1:])
-			} else {
-				wr.connections.Delete(team)
-			}
-		}
-	}
-	return roleMapConns, nil
+	return roleMapConns, true
 }
 
 func (wr *WaitingRoom) GetConnections() ([]model.Connection, error) {
@@ -115,9 +176,9 @@ func (wr *WaitingRoom) GetConnections() ([]model.Connection, error) {
 	ready := false
 
 	if wr.selfMatch {
-		wr.connections.Range(func(key, value any) bool {
+		wr.connections.Range(func(key, _ any) bool {
 			team := key.(string)
-			conns := value.([]model.Connection)
+			conns := wr.aliveConnections(team)
 
 			if len(conns) >= wr.agentCount {
 				connections = append(connections, conns[:wr.agentCount]...)
@@ -133,11 +194,14 @@ func (wr *WaitingRoom) GetConnections() ([]model.Connection, error) {
 			return true
 		})
 	} else {
+		// 途中で切断されても取り出し済みの接続を失わないよう、生存確認は選定前の一度だけにする
+		alive := make(map[string][]model.Connection)
 		var teams []string
-		wr.connections.Range(func(key, value any) bool {
+		wr.connections.Range(func(key, _ any) bool {
 			team := key.(string)
-			conns := value.([]model.Connection)
+			conns := wr.aliveConnections(team)
 			if len(conns) > 0 {
+				alive[team] = conns
 				teams = append(teams, team)
 			}
 			return true
@@ -149,15 +213,7 @@ func (wr *WaitingRoom) GetConnections() ([]model.Connection, error) {
 			})
 
 			for _, team := range teams[:wr.agentCount] {
-				value, exists := wr.connections.Load(team)
-				if !exists {
-					continue
-				}
-				conns := value.([]model.Connection)
-				if len(conns) == 0 {
-					continue
-				}
-
+				conns := alive[team]
 				connections = append(connections, conns[0])
 
 				if len(conns) > 1 {

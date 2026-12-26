@@ -3,20 +3,22 @@ package model
 import "maps"
 
 type GameStatus struct {
-	Day             int
-	MediumResult    *Judge
-	DivineResult    *Judge
-	ExecutedAgent   *Agent
-	AttackedAgent   *Agent
-	Guard           *Guard
-	Votes           []Vote
-	AttackVotes     []Vote
-	Talks           []Talk
-	Whispers        []Talk
-	StatusMap       map[Agent]Status
-	RemainCountMap  *map[Agent]int
-	RemainLengthMap *map[Agent]int
-	RemainSkipMap   *map[Agent]int
+	Day           int
+	MediumResult  *Judge
+	DivineResult  *Judge
+	ExecutedAgent *Agent
+	AttackedAgent *Agent
+	Guard         *Guard
+	Votes         []Vote
+	AttackVotes   []Vote
+	Talks         []Talk
+	Whispers      []Talk
+	// HasErrorのような可変フィールドの変化でキーが死なないよう、
+	// 値ではなくエージェントのポインタをキーにする。
+	StatusMap       map[*Agent]Status
+	RemainCountMap  *map[*Agent]int
+	RemainLengthMap *map[*Agent]int
+	RemainSkipMap   *map[*Agent]int
 }
 
 func NewInitializeGameStatus(agents []*Agent) GameStatus {
@@ -31,13 +33,13 @@ func NewInitializeGameStatus(agents []*Agent) GameStatus {
 		AttackVotes:     []Vote{},
 		Talks:           []Talk{},
 		Whispers:        []Talk{},
-		StatusMap:       make(map[Agent]Status),
+		StatusMap:       make(map[*Agent]Status),
 		RemainCountMap:  nil,
 		RemainLengthMap: nil,
 		RemainSkipMap:   nil,
 	}
 	for _, agent := range agents {
-		status.StatusMap[*agent] = S_ALIVE
+		status.StatusMap[agent] = S_ALIVE
 	}
 	return status
 }
@@ -54,7 +56,7 @@ func (g GameStatus) NextDay() GameStatus {
 		AttackVotes:     []Vote{},
 		Talks:           []Talk{},
 		Whispers:        []Talk{},
-		StatusMap:       make(map[Agent]Status),
+		StatusMap:       make(map[*Agent]Status),
 		RemainCountMap:  nil,
 		RemainLengthMap: nil,
 		RemainSkipMap:   nil,

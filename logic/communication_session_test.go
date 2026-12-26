@@ -14,7 +14,7 @@ func newTestSession(ts *model.TalkSetting) (*CommunicationSession, *model.Agent)
 	return &CommunicationSession{
 		game:            &Game{id: "test", agents: []*model.Agent{agent}},
 		talkSetting:     ts,
-		remainLengthMap: map[model.Agent]int{},
+		remainLengthMap: map[*model.Agent]int{},
 	}, agent
 }
 

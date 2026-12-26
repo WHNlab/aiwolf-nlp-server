@@ -7,8 +7,8 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/util"
 )
 
-func (g *Game) getVotedCandidates(votes []model.Vote) []model.Agent {
-	return util.GetCandidates(votes, func(vote model.Vote) bool {
+func (g *Game) getVotedCandidates(votes []model.Vote) []*model.Agent {
+	return util.GetCandidates(votes, g.agents, func(vote model.Vote) bool {
 		return true
 	})
 }
@@ -20,21 +20,20 @@ func (g *Game) doExecution() {
 		g.obs.OnPublicPhase(g.id, model.PublicPhaseDayVote, g.currentDay)
 	}
 	var executed *model.Agent
-	candidates := make([]model.Agent, 0)
+	var candidates []*model.Agent
 	for range g.setting.VoteMaxCount() {
 		g.executeVote()
 		candidates = g.getVotedCandidates(g.getCurrentGameStatus().Votes)
 		if len(candidates) == 1 {
-			executed = &candidates[0]
+			executed = candidates[0]
 			break
 		}
 	}
 	if executed == nil && len(candidates) > 0 {
-		rand := util.SelectRandomAgent(candidates)
-		executed = &rand
+		executed = util.SelectRandomAgent(candidates)
 	}
 	if executed != nil {
-		g.getCurrentGameStatus().StatusMap[*executed] = model.S_DEAD
+		g.getCurrentGameStatus().StatusMap[executed] = model.S_DEAD
 		g.getCurrentGameStatus().ExecutedAgent = executed
 		view := executed.View()
 		g.obs.OnExecute(g.id, g.currentDay, &view, g.gameState())

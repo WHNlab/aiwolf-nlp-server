@@ -2,7 +2,6 @@ package util
 
 import (
 	"fmt"
-	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -12,7 +11,7 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 )
 
-func CountAliveTeams(statusMap map[model.Agent]model.Status) (int, int) {
+func CountAliveTeams(statusMap map[*model.Agent]model.Status) (int, int) {
 	var humans, werewolfs int
 	for agent, status := range statusMap {
 		if status == model.S_ALIVE {
@@ -27,7 +26,7 @@ func CountAliveTeams(statusMap map[model.Agent]model.Status) (int, int) {
 	return humans, werewolfs
 }
 
-func CalcWinSideTeam(statusMap map[model.Agent]model.Status) model.Team {
+func CalcWinSideTeam(statusMap map[*model.Agent]model.Status) model.Team {
 	humans, werewolfs := CountAliveTeams(statusMap)
 	if humans <= werewolfs {
 		return model.T_WEREWOLF
@@ -48,21 +47,19 @@ func CalcHasErrorAgents(agents []*model.Agent) int {
 	return count
 }
 
-func GetRoleMap(agents []*model.Agent) map[model.Agent]model.Role {
-	roleMap := make(map[model.Agent]model.Role)
+func GetRoleMap(agents []*model.Agent) map[*model.Agent]model.Role {
+	roleMap := make(map[*model.Agent]model.Role)
 	for _, a := range agents {
-		roleMap[*a] = a.Role
+		roleMap[a] = a.Role
 	}
 	return roleMap
 }
 
 func CreateAgents(conns []model.Connection, roles map[model.Role]int) []*model.Agent {
-	rolesCopy := make(map[model.Role]int)
-	maps.Copy(rolesCopy, roles)
-	agents := make([]*model.Agent, 0)
+	shuffled := shuffledRoles(roles, len(conns))
+	agents := make([]*model.Agent, 0, len(conns))
 	for i, conn := range conns {
-		role := assignRole(rolesCopy)
-		agent := model.NewAgent(i+1, role, conn)
+		agent := model.NewAgent(i+1, shuffled[i], conn)
 		agents = append(agents, agent)
 	}
 	applyUniqueBotNames(agents)
@@ -70,9 +67,8 @@ func CreateAgents(conns []model.Connection, roles map[model.Role]int) []*model.A
 }
 
 func CreateAgentsWithProfiles(conns []model.Connection, roles map[model.Role]int, profiles []model.Profile, encoding map[string]string) []*model.Agent {
-	rolesCopy := make(map[model.Role]int)
-	maps.Copy(rolesCopy, roles)
-	agents := make([]*model.Agent, 0)
+	shuffled := shuffledRoles(roles, len(conns))
+	agents := make([]*model.Agent, 0, len(conns))
 
 	// 呼び出し元と共有するprofilesスライスを破壊しないようコピーをシャッフルする。
 	// 共有のままだと並行するゲーム同士でプロファイル割り当てが壊れる。
@@ -80,23 +76,55 @@ func CreateAgentsWithProfiles(conns []model.Connection, roles map[model.Role]int
 	rand.Shuffle(len(profilesCopy), func(i, j int) { profilesCopy[i], profilesCopy[j] = profilesCopy[j], profilesCopy[i] })
 
 	for i, conn := range conns {
-		role := assignRole(rolesCopy)
-		agent := model.NewAgentWithProfile(i+1, role, conn, profilesCopy[i], encoding)
+		agent := model.NewAgentWithProfile(i+1, shuffled[i], conn, profilesCopy[i], encoding)
 		agents = append(agents, agent)
 	}
 	applyUniqueBotNames(agents)
 	return agents
 }
 
-func CreateAgentsWithRole(roleMapConns map[model.Role][]model.Connection) []*model.Agent {
-	agents := make([]*model.Agent, 0)
-	i := 0
+// shuffledRoles は役職を人数分並べてシャッフルしたスライスを返す。
+// マップ走査順を乱数の代わりにすると役職が位置に偏るため、明示的にシャッフルする。
+// 役職の合計が接続数に満たない分は村人で埋める（従来のフォールバックを維持）。
+func shuffledRoles(roles map[model.Role]int, count int) []model.Role {
+	list := make([]model.Role, 0, count)
+	for role, n := range roles {
+		for range n {
+			list = append(list, role)
+		}
+	}
+	for len(list) < count {
+		list = append(list, model.R_VILLAGER)
+	}
+	rand.Shuffle(len(list), func(i, j int) { list[i], list[j] = list[j], list[i] })
+	return list
+}
+
+// roleConnPair は役職と接続の組。マッチ最適化の役職別接続を平たくして混ぜるために使う。
+type roleConnPair struct {
+	role model.Role
+	conn model.Connection
+}
+
+// shuffledRoleConnPairs は役職ごとにまとまった接続を平坦化してシャッフルする。
+// このまま番号を振ると同役職が連番になり、エージェント番号から役職を推測できるため。
+func shuffledRoleConnPairs(roleMapConns map[model.Role][]model.Connection) []roleConnPair {
+	pairs := make([]roleConnPair, 0)
 	for role, conns := range roleMapConns {
 		for _, conn := range conns {
-			agent := model.NewAgent(i+1, role, conn)
-			i++
-			agents = append(agents, agent)
+			pairs = append(pairs, roleConnPair{role: role, conn: conn})
 		}
+	}
+	rand.Shuffle(len(pairs), func(i, j int) { pairs[i], pairs[j] = pairs[j], pairs[i] })
+	return pairs
+}
+
+func CreateAgentsWithRole(roleMapConns map[model.Role][]model.Connection) []*model.Agent {
+	pairs := shuffledRoleConnPairs(roleMapConns)
+	agents := make([]*model.Agent, 0, len(pairs))
+	for i, p := range pairs {
+		agent := model.NewAgent(i+1, p.role, p.conn)
+		agents = append(agents, agent)
 	}
 	applyUniqueBotNames(agents)
 	return agents
@@ -140,67 +168,44 @@ func applyUniqueBotNames(agents []*model.Agent) {
 }
 
 func CreateAgentsWithRoleAndProfile(roleMapConns map[model.Role][]model.Connection, profiles []model.Profile, encoding map[string]string) []*model.Agent {
-	agents := make([]*model.Agent, 0)
+	pairs := shuffledRoleConnPairs(roleMapConns)
+	agents := make([]*model.Agent, 0, len(pairs))
 
 	// 呼び出し元と共有するprofilesスライスを破壊しないようコピーをシャッフルする。
 	profilesCopy := slices.Clone(profiles)
 	rand.Shuffle(len(profilesCopy), func(i, j int) { profilesCopy[i], profilesCopy[j] = profilesCopy[j], profilesCopy[i] })
 
-	i := 0
-	for role, conns := range roleMapConns {
-		for _, conn := range conns {
-			profile := profilesCopy[i]
-			agent := model.NewAgentWithProfile(i+1, role, conn, profile, encoding)
-			i++
-			agents = append(agents, agent)
-		}
+	for i, p := range pairs {
+		profile := profilesCopy[i]
+		agent := model.NewAgentWithProfile(i+1, p.role, p.conn, profile, encoding)
+		agents = append(agents, agent)
 	}
 	applyUniqueBotNames(agents)
 	return agents
 }
 
-func assignRole(roles map[model.Role]int) model.Role {
-	for r, n := range roles {
-		if n > 0 {
-			roles[r]--
-			return r
-		}
-	}
-	return model.R_VILLAGER
-}
-
-func GetCandidates(votes []model.Vote, condition func(model.Vote) bool) []model.Agent {
-	counter := make(map[model.Agent]int)
+// GetCandidates は最多票の対象を返す。Voteに格納されたエージェントはコピーなので、
+// HasErrorなどの変化でキーがずれないようIdxで数え、正規のエージェントを返す。
+func GetCandidates(votes []model.Vote, agents []*model.Agent, condition func(model.Vote) bool) []*model.Agent {
+	counter := make(map[int]int)
 	for _, vote := range votes {
 		if condition(vote) {
-			counter[vote.Target]++
+			counter[vote.Target.Idx]++
 		}
 	}
-	return getMaxCountCandidates(counter)
-}
-
-func getMaxCountCandidates(counter map[model.Agent]int) []model.Agent {
 	var max int
 	for _, count := range counter {
 		if count > max {
 			max = count
 		}
 	}
-	candidates := make([]model.Agent, 0)
-	for agent, count := range counter {
-		if count == max {
+	candidates := make([]*model.Agent, 0)
+	for _, agent := range agents {
+		if count, exists := counter[agent.Idx]; exists && count == max {
 			candidates = append(candidates, agent)
 		}
 	}
 	return candidates
-}
-
-func GetRoleTeamNamesMap(agents []*model.Agent) map[model.Role][]string {
-	roleTeamNamesMap := make(map[model.Role][]string)
-	for _, a := range agents {
-		roleTeamNamesMap[a.Role] = append(roleTeamNamesMap[a.Role], a.TeamName)
-	}
-	return roleTeamNamesMap
 }
 
 func CountLength(text string, inWord bool, countSpaces bool) int {
@@ -216,6 +221,10 @@ func CountLength(text string, inWord bool, countSpaces bool) int {
 }
 
 func TrimLength(text string, length int, inWord bool, countSpaces bool) string {
+	// 残り文字数が負になるとスライス境界でpanicするため、先に潰す
+	if length <= 0 {
+		return ""
+	}
 	if inWord {
 		return trimByWords(text, length)
 	}

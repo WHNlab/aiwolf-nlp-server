@@ -91,6 +91,7 @@ func (a *Agent) startReader(conn Connection) {
 		// 待機中から制御フレームを処理しているリーダーをゲームでも使う。
 		a.msgChan = conn.messages
 		conn.ready.Store(true)
+		conn.stopKeepalive()
 		return
 	}
 	a.msgChan = make(chan AgentMessage, 100)
@@ -144,10 +145,9 @@ func (a *Agent) SendPacket(packet Packet, actionTimeout, responseTimeout, accept
 		a.HasError = true
 		return "", err
 	}
-	err = a.Connection.WriteMessage(websocket.TextMessage, req)
+	err = a.writeMessage(req)
 	if err != nil {
 		slog.Error("パケットの送信に失敗しました", "error", err)
-		a.HasError = true
 		return "", err
 	}
 	slog.Info("パケットを送信しました", "agent", a.String(), "packet", packet)
@@ -170,10 +170,9 @@ func (a *Agent) SendPacket(packet Packet, actionTimeout, responseTimeout, accept
 			a.HasError = true
 			return "", err
 		}
-		err = a.Connection.WriteMessage(websocket.TextMessage, nameReq)
+		err = a.writeMessage(nameReq)
 		if err != nil {
 			slog.Error("NAMEパケットの送信に失敗しました", "error", err)
-			a.HasError = true
 			return "", err
 		}
 		slog.Info("NAMEパケットを送信しました", "agent", a.String())
@@ -192,6 +191,17 @@ func (a *Agent) SendPacket(packet Packet, actionTimeout, responseTimeout, accept
 		return "", errors.New("不正なNAMEリクエストのレスポンスを受信しました")
 	}
 	return "", nil
+}
+
+// writeMessage は期限付きで書き込む。失敗時はエージェントをエラー状態にし、
+// 後続の送信を早く失敗させるため接続も閉じる。
+func (a *Agent) writeMessage(data []byte) error {
+	if err := writeWithDeadline(a.Connection, data); err != nil {
+		a.HasError = true
+		a.Connection.Close()
+		return err
+	}
+	return nil
 }
 
 func (a *Agent) ReceiveWithTimeout(timeout time.Duration) (string, error) {
