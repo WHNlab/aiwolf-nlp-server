@@ -26,6 +26,8 @@ func TestInvitePublicURLAndKit(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg.Server.WebSocket.PublicURL = tc.publicURL
+			// ポートは設定ファイルの既定値ではなく既知の値に固定し、ws_urlが設定ポートを使うことを確認する。
+			cfg.Server.WebSocket.Port = 8081
 			s := &Server{config: *cfg, roomManager: room.NewManager(*cfg, nil)}
 			sess, _ := s.roomManager.GetOrCreateSession("")
 			r, err := s.roomManager.CreateRoom(sess, room.CreateParams{UserName: "所有者", AgentCount: 5})
