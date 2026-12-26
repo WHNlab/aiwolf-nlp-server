@@ -71,20 +71,20 @@ The game ends when one of the following conditions is met at the end of the [nig
 
 - The number of surviving agents of the Werewolf species is equal to or greater than the number of surviving agents of the Human species: Victory for the Werewolf Faction
 - The number of surviving agents of the Werewolf species is 0: Victory for the Villager Faction
-- The number of agents in an error state exceeds the maximum allowable error ratio for continuing the game
+- The number of agents in an error state reaches the player count multiplied by `max_continue_error_ratio`, rounded up (at least 1)
 
 When the game ends, a `FINISH` request is sent to all agents.
 
 #### Day Section
 
 1. At the start of the day section, a `DAILY_INITIALIZE` request is sent to all agents.
-2. If `setting.talk_on_first_day` is `true` and it is the first day (day 0), the [whisper phase](#whisper-phase) begins.
+2. In the bundled configurations, a day phase with `only_day: 0` starts the [whisper phase](#whisper-phase) on day 0 only. The days on which each phase runs are controlled by `only_day` / `except_day` in `logic.day_phases` / `logic.night_phases`.
 3. The [talk phase](#talk-phase) begins.
 
 #### Night Section
 
 1. At the start of the night section, a `DAILY_FINISH` request is sent to all agents.
-2. If `setting.talk_on_first_day` is `true` and it is the first night (night 0), the [whisper phase](#whisper-phase) begins.
+2. In the bundled configurations, a night phase with `only_day: 0` starts the [whisper phase](#whisper-phase) on day 0 only.
 3. If it is not day 0, the [exile phase](#exile-phase) begins.
 4. The [divination phase](#divination-phase) begins.
 5. If it is not day 0, the [whisper phase](#whisper-phase) begins.

@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/observer"
@@ -18,12 +19,23 @@ func (g *GameLogger) AsObserver() observer.GameObserver {
 }
 
 // 各フィールドをコンマ区切りの1行に整形する。
+// 解析側は strings.Split で読むため引用符は使えず、列や行を増やす文字は置き換える。
 func csvLine(fields ...any) string {
 	parts := make([]string, len(fields))
 	for i, f := range fields {
-		parts[i] = fmt.Sprint(f)
+		parts[i] = strings.Map(csvSafeRune, fmt.Sprint(f))
 	}
 	return strings.Join(parts, ",")
+}
+
+func csvSafeRune(r rune) rune {
+	switch {
+	case r == ',':
+		return '，'
+	case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
+		return ' '
+	}
+	return r
 }
 
 func (o gameLoggerObserver) OnGameStart(id string, agents []model.AgentView, _ model.GameState) {

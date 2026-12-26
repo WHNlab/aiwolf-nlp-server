@@ -23,7 +23,7 @@ Public rooms can be searched and joined from the home page. Private rooms are om
 
 Copy the prompt under “AI setup” on the home page to your LLM, then join a room and send that same LLM your private invitation from the agent invitation panel. An LLM with command execution can use the player kit (CLI + SKILL) to play turn-based games without an additional LLM API key or MCP. [Participation guide](/doc/en/agent-kit.md)
 
-Compose defaults to `PUBLIC_WS_URL=wss://zinro-ws.nyaolab.com/ws`. Override this environment variable for other deployments.
+Compose leaves `PUBLIC_WS_URL` empty by default, so invitations use a locally derived URL. For a public deployment, set this variable (for example in `.env`) to your public URL such as `wss://example.com/ws`.
 
 ## Documentation
 
@@ -40,83 +40,38 @@ The Web UI for humans is served at `http://127.0.0.1:8080` (see the `server.web`
 The self-play mode, which matches only agents with the same team name, is enabled by default. Therefore, if you want to match agents with different team names, please modify the configuration file.
 For information on how to modify the configuration file, please refer to [Configuration File](/doc/en/config.md).
 
-### Linux
+No release binaries are published yet, so run the server from source or with Docker.
+
+### Run from source
+
+[Go](https://go.dev/dl/) 1.25 or later is required.
 
 ```bash
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/aiwolf-nlp-server-linux-amd64
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_9.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_13.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_en_5.yml
-curl -Lo .env https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/example.env
-chmod u+x ./aiwolf-nlp-server-linux-amd64
-./aiwolf-nlp-server-linux-amd64 -c ./default_5.yml # For 5-player games
-# ./aiwolf-nlp-server-linux-amd64 -c ./default_9.yml # For 9-player games
-# ./aiwolf-nlp-server-linux-amd64 -c ./default_13.yml # For 13-player games
-# ./aiwolf-nlp-server-linux-amd64 -c ./freeform_5.yml # For 5-player games (group chat/freeform mode)
-# ./aiwolf-nlp-server-linux-amd64 -c ./freeform_en_5.yml # For 5-player games (group chat/freeform mode, English)
+git clone https://github.com/WHNlab/aiwolf-nlp-server.git
+cd aiwolf-nlp-server
+cp config/example.env config/.env # if you use environment variables
+go run . -c ./config/default_5.yml # For 5-player games
+# go run . -c ./config/default_9.yml # For 9-player games
+# go run . -c ./config/default_13.yml # For 13-player games
+# go run . -c ./config/freeform_5.yml # For 5-player games (group chat/freeform mode)
+# go run . -c ./config/freeform_en_5.yml # For 5-player games (group chat/freeform mode, English)
 ```
 
-### Windows
+To build an executable, run `go build -o aiwolf-nlp-server .`.
+
+### Run with Docker
+
+Run this in the cloned repository.
 
 ```bash
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/aiwolf-nlp-server-windows-amd64.exe
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_9.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_13.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_en_5.yml
-curl -Lo .env https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/example.env
-.\aiwolf-nlp-server-windows-amd64.exe -c .\default_5.yml # For 5-player games
-# .\aiwolf-nlp-server-windows-amd64.exe -c .\default_9.yml # For 9-player games
-# .\aiwolf-nlp-server-windows-amd64.exe -c .\default_13.yml # For 13-player games
-# .\aiwolf-nlp-server-windows-amd64.exe -c .\freeform_5.yml # For 5-player games (group chat/freeform mode)
-# .\aiwolf-nlp-server-windows-amd64.exe -c .\freeform_en_5.yml # For 5-player games (group chat/freeform mode, English)
+docker compose up --build
 ```
 
-### macOS (Intel)
-
-> [!NOTE]
-> The application may be blocked as an unknown developer app.
-> Please refer to the following site to grant execution permission:
-> <https://support.apple.com/guide/mac-help/mh40616/mac>
+See [Architecture](/doc/en/architecture.md) for setup on Linux hosts. The image can also run on its own.
 
 ```bash
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/aiwolf-nlp-server-darwin-amd64
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_9.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_13.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_en_5.yml
-curl -Lo .env https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/example.env
-chmod u+x ./aiwolf-nlp-server-darwin-amd64
-./aiwolf-nlp-server-darwin-amd64 -c ./default_5.yml # For 5-player games
-# ./aiwolf-nlp-server-darwin-amd64 -c ./default_9.yml # For 9-player games
-# ./aiwolf-nlp-server-darwin-amd64 -c ./default_13.yml # For 13-player games
-# ./aiwolf-nlp-server-darwin-amd64 -c ./freeform_5.yml # For 5-player games (group chat/freeform mode)
-# ./aiwolf-nlp-server-darwin-amd64 -c ./freeform_en_5.yml # For 5-player games (group chat/freeform mode, English)
+docker build -t aiwolf-nlp-server .
+docker run --rm -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -v aiwolf-data:/data aiwolf-nlp-server
 ```
 
-### macOS (Apple Silicon)
-
-> [!NOTE]
-> The application may be blocked as an unknown developer app.
-> Please refer to the following site to grant execution permission:
-> <https://support.apple.com/guide/mac-help/mh40616/mac>
-
-```bash
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/aiwolf-nlp-server-darwin-arm64
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_9.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_13.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_en_5.yml
-curl -Lo .env https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/example.env
-chmod u+x ./aiwolf-nlp-server-darwin-arm64
-./aiwolf-nlp-server-darwin-arm64 -c ./default_5.yml # For 5-player games
-# ./aiwolf-nlp-server-darwin-arm64 -c ./default_9.yml # For 9-player games
-# ./aiwolf-nlp-server-darwin-arm64 -c ./default_13.yml # For 13-player games
-# ./aiwolf-nlp-server-darwin-arm64 -c ./freeform_5.yml # For 5-player games (group chat/freeform mode)
-# ./aiwolf-nlp-server-darwin-arm64 -c ./freeform_en_5.yml # For 5-player games (group chat/freeform mode, English)
-```
+Remove the `127.0.0.1:` prefix from `-p` to accept connections from other machines. Connection authentication is disabled in the default configuration, so review the settings before exposing the server.

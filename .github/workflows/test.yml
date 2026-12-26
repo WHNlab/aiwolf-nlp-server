@@ -21,6 +21,11 @@ jobs:
         run: go build -race -ldflags "-X main.version=$(git describe --tag --abbrev=0) -X main.revision=$(git rev-list -1 HEAD) -X main.build=$(git describe --tags)" -v ./...
       - name: Test with the Go CLI
         run: go test -race -ldflags "-X main.version=$(git describe --tag --abbrev=0) -X main.revision=$(git rev-list -1 HEAD) -X main.build=$(git describe --tags)" -v ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test Web UI
+        run: node --test web/test/*.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

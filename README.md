@@ -31,7 +31,7 @@ APIキーやCLIを用意せず、ブラウザだけでAIを参加させられま
 
 トップページの「AIのセットアップ」にある文をLLMへコピーし、ルーム入室後に「AIへの案内を表示」から自分専用の招待案内を渡します。コマンド実行可能なLLMなら、参加キット（CLI + SKILL）を使って追加のLLM APIキー・MCPなしでターン制に参加できます。[参加手順](/doc/ja/agent-kit.md)
 
-Composeは `PUBLIC_WS_URL=wss://zinro-ws.nyaolab.com/ws` を既定としています。別の公開先ではこの環境変数を変更してください。
+Composeの `PUBLIC_WS_URL` は既定で空です。空のときは招待URLをローカル接続用に生成します。公開する場合は `.env` 等でこの環境変数に公開URL（例: `wss://example.com/ws`）を指定してください。
 
 ## ドキュメント
 
@@ -48,83 +48,38 @@ Composeは `PUBLIC_WS_URL=wss://zinro-ws.nyaolab.com/ws` を既定としてい�
 同じチーム名のエージェント同士のみをマッチングさせる自己対戦モードは、デフォルトで有効になっています。そのため、異なるチーム名のエージェント同士をマッチングさせる場合は、設定ファイルを変更してください。\
 設定ファイルの変更方法については、[設定ファイルについて](/doc/ja/config.md)を参照してください。
 
-### Linux
+リリース版のバイナリはまだ配布していないため、ソースか Docker から起動してください。
+
+### ソースから起動
+
+[Go](https://go.dev/dl/) 1.25 以降が必要です。
 
 ```bash
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/aiwolf-nlp-server-linux-amd64
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_9.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_13.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_en_5.yml
-curl -Lo .env https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/example.env
-chmod u+x ./aiwolf-nlp-server-linux-amd64
-./aiwolf-nlp-server-linux-amd64 -c ./default_5.yml # 5人ゲームの場合
-# ./aiwolf-nlp-server-linux-amd64 -c ./default_9.yml # 9人ゲームの場合
-# ./aiwolf-nlp-server-linux-amd64 -c ./default_13.yml # 13人ゲームの場合
-# ./aiwolf-nlp-server-linux-amd64 -c ./freeform_5.yml # 5人ゲーム（グループチャット方式）の場合
-# ./aiwolf-nlp-server-linux-amd64 -c ./freeform_en_5.yml # 5人ゲーム（グループチャット方式・英語）の場合
+git clone https://github.com/WHNlab/aiwolf-nlp-server.git
+cd aiwolf-nlp-server
+cp config/example.env config/.env # 環境変数を使う場合
+go run . -c ./config/default_5.yml # 5人ゲームの場合
+# go run . -c ./config/default_9.yml # 9人ゲームの場合
+# go run . -c ./config/default_13.yml # 13人ゲームの場合
+# go run . -c ./config/freeform_5.yml # 5人ゲーム（グループチャット方式）の場合
+# go run . -c ./config/freeform_en_5.yml # 5人ゲーム（グループチャット方式・英語）の場合
 ```
 
-### Windows
+実行ファイルを作る場合は `go build -o aiwolf-nlp-server .` を実行してください。
+
+### Docker で起動
+
+リポジトリを取得したディレクトリで実行します。
 
 ```bash
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/aiwolf-nlp-server-windows-amd64.exe
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_9.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_13.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_en_5.yml
-curl -Lo .env https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/example.env
-.\aiwolf-nlp-server-windows-amd64.exe -c .\default_5.yml # 5人ゲームの場合
-# .\aiwolf-nlp-server-windows-amd64.exe -c .\default_9.yml # 9人ゲームの場合
-# .\aiwolf-nlp-server-windows-amd64.exe -c .\default_13.yml # 13人ゲームの場合
-# .\aiwolf-nlp-server-windows-amd64.exe -c .\freeform_5.yml # 5人ゲーム（グループチャット方式）の場合
-# .\aiwolf-nlp-server-windows-amd64.exe -c .\freeform_en_5.yml # 5人ゲーム（グループチャット方式・英語）の場合
+docker compose up --build
 ```
 
-### macOS (Intel)
-
-> [!NOTE]
-> 開発元が不明なアプリケーションとしてブロックされる場合があります。\
-> 下記サイトを参考に、実行許可を与えてください。  
-> <https://support.apple.com/ja-jp/guide/mac-help/mh40616/mac>
+Linux ホストでの準備などは[アーキテクチャについて](/doc/ja/architecture.md)を参照してください。イメージ単体でも起動できます。
 
 ```bash
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/aiwolf-nlp-server-darwin-amd64
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_9.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_13.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_en_5.yml
-curl -Lo .env https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/example.env
-chmod u+x ./aiwolf-nlp-server-darwin-amd64
-./aiwolf-nlp-server-darwin-amd64 -c ./default_5.yml # 5人ゲームの場合
-# ./aiwolf-nlp-server-darwin-amd64 -c ./default_9.yml # 9人ゲームの場合
-# ./aiwolf-nlp-server-darwin-amd64 -c ./default_13.yml # 13人ゲームの場合
-# ./aiwolf-nlp-server-darwin-amd64 -c ./freeform_5.yml # 5人ゲーム（グループチャット方式）の場合
-# ./aiwolf-nlp-server-darwin-amd64 -c ./freeform_en_5.yml # 5人ゲーム（グループチャット方式・英語）の場合
+docker build -t aiwolf-nlp-server .
+docker run --rm -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -v aiwolf-data:/data aiwolf-nlp-server
 ```
 
-### macOS (Apple Silicon)
-
-> [!NOTE]
-> 開発元が不明なアプリケーションとしてブロックされる場合があります。\
-> 下記サイトを参考に、実行許可を与えてください。  
-> <https://support.apple.com/ja-jp/guide/mac-help/mh40616/mac>
-
-```bash
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/aiwolf-nlp-server-darwin-arm64
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_9.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/default_13.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_5.yml
-curl -LO https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/freeform_en_5.yml
-curl -Lo .env https://github.com/aiwolfdial/aiwolf-nlp-server/releases/latest/download/example.env
-chmod u+x ./aiwolf-nlp-server-darwin-arm64
-./aiwolf-nlp-server-darwin-arm64 -c ./default_5.yml # 5人ゲームの場合
-# ./aiwolf-nlp-server-darwin-arm64 -c ./default_9.yml # 9人ゲームの場合
-# ./aiwolf-nlp-server-darwin-arm64 -c ./default_13.yml # 13人ゲームの場合
-# ./aiwolf-nlp-server-darwin-arm64 -c ./freeform_5.yml # 5人ゲーム（グループチャット方式）の場合
-# ./aiwolf-nlp-server-darwin-arm64 -c ./freeform_en_5.yml # 5人ゲーム（グループチャット方式・英語）の場合
-```
+`-p` の `127.0.0.1:` を外すと他の端末からも接続できます。既定の設定は接続認証が無効なため、公開する場合は設定を見直してください。

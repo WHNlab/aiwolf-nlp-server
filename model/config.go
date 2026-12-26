@@ -30,7 +30,11 @@ type ServerConfig struct {
 		Enable bool   `yaml:"enable"`
 		Host   string `yaml:"host"`
 		Port   int    `yaml:"port"`
+		// SecureCookie はTLS終端の背後で公開するときに有効にする。
+		SecureCookie bool `yaml:"secure_cookie"`
 	} `yaml:"web"`
+	// AllowedOrigins は同一ホスト以外でブラウザからの接続と読み取りを許すOrigin。
+	AllowedOrigins []string `yaml:"allowed_origins"`
 	Authentication struct {
 		Enable bool `yaml:"enable"`
 	} `yaml:"authentication"`
@@ -153,8 +157,14 @@ func LoadFromPath(path string) (*Config, error) {
 		return nil, err
 	}
 	var config Config
-	if err := yaml.Unmarshal(data, &config); err != nil {
+	// talk / whisper ごと省略された場合も無制限にする。
+	config.Game.Talk, config.Game.Whisper = defaultTalkConfig(), defaultTalkConfig()
+	if err := yaml.UnmarshalStrict(data, &config); err != nil {
 		slog.Error("設定ファイルのパースに失敗しました", "error", err)
+		return nil, err
+	}
+	if err := config.Validate(); err != nil {
+		slog.Error("設定ファイルの内容が不正です", "error", err)
 		return nil, err
 	}
 	return &config, nil

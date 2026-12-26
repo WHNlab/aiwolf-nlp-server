@@ -47,7 +47,15 @@ var (
 	ErrInvalidToken      = errors.New("招待トークンが無効です")
 	ErrSeatNotClaimable  = errors.New("この席は利用できません")
 	ErrRentalUnavailable = errors.New("レンタルAIは現在利用できません")
+	ErrRentalSlots       = errors.New("レンタルAIの空き枠が足りません。作成するAIの数を減らしてください")
+	ErrRentalInUse       = errors.New("レンタルAIを利用中のルームがすでにあります")
 	ErrSkillTooLong      = errors.New("カスタムSKILLは200文字以内で入力してください")
+
+	ErrRoomExpired              = errors.New("開始期限が切れたためルームを閉じました")
+	ErrRentalReservationExpired = errors.New("このルームのレンタルAI予約期限が切れています。新しいルームを作成してください")
+	ErrTooManyRooms             = errors.New("ルーム数が上限に達しています。しばらく待ってから作成してください")
+	ErrAdviceRateLimited        = errors.New("助言の送信が多すぎます。1分ほど待ってから送ってください")
+	ErrAdviceLimit              = errors.New("この試合で送れる助言の上限に達しました")
 )
 
 const (
@@ -82,6 +90,9 @@ type Seat struct {
 	RentalState   string // preparing / ready / playing / degraded / finished / failed
 	RentalError   string // 所有者向けの簡潔な失敗理由
 	InternalToken string // 内部ワーカー専用トークン。外部接続を拒否するための第二キー
+
+	adviceTimes []time.Time // 直近の助言送信時刻（頻度制限用）
+	adviceCount int         // この試合で送った助言の件数
 }
 
 // Member はルームへ入室した人間の記録。
@@ -106,9 +117,14 @@ type Event struct {
 	Team       string    `json:"team,omitempty"`
 	CreatedAt  time.Time `json:"at"`
 	RevealNext bool      `json:"-"` // 翌日以降に公開（投票公開設定のとき）
-	OnlyIdx    []int     `json:"-"` // 指定idxの席所有者のみ（生存中）
-	RoleOnly   string    `json:"-"` // 指定役職の席所有者のみ（生存中）
-	Private    bool      `json:"-"` // 終了後も公開しない（個別相談）
+	// nil は制限なし、空配列は該当者なし（神視点と終了後だけ）。
+	OnlyIdx  []int  `json:"-"` // 指定idxの席所有者のみ（生存中）
+	RoleOnly string `json:"-"` // 指定役職の席所有者のみ（生存中）
+	Private  bool   `json:"-"` // 終了後も公開しない（個別相談）
+	// 投票非公開の設定では、死亡して神視点になった所有者にも終了まで見せない。
+	HiddenUntilEnd bool `json:"-"`
+	// 護衛成功はAIも知り得ないため、神視点以外には viewOf で「襲撃なし」に置き換える。
+	TargetSecret bool `json:"-"`
 }
 
 type subscriber struct {
@@ -149,6 +165,8 @@ type Room struct {
 	startedAt        time.Time
 	createdAt        time.Time
 	finishedAt       time.Time
+	closedAt         time.Time
+	rentalDeadline   time.Time // 最初のレンタル予約で決め、席の取り直しでは延ばさない
 	archived         bool
 	archivedRoles    map[string]int
 	subs             map[int]*subscriber
@@ -161,8 +179,25 @@ type Room struct {
 type Session struct {
 	Token   string
 	UserID  string
-	Name    string
 	Created time.Time
+
+	// 表示名は入室と閲覧が別のロックで行うため、専用のロックで守る。
+	nameMu sync.RWMutex
+	name   string
+
+	lastSeen time.Time
+}
+
+func (s *Session) Name() string {
+	s.nameMu.RLock()
+	defer s.nameMu.RUnlock()
+	return s.name
+}
+
+func (s *Session) setName(name string) {
+	s.nameMu.Lock()
+	defer s.nameMu.Unlock()
+	s.name = name
 }
 
 // sortedSeats は席順をID順に安定化する。呼び出し側が r.mu を持つ。
@@ -241,10 +276,13 @@ func (r *Room) canSee(e *Event, sess *Session) bool {
 		}
 		return contains(e.OnlyIdx, seat.AgentIdx)
 	}
+	if e.HiddenUntilEnd {
+		return r.Status == StatusFinished || r.Status == StatusAborted
+	}
 	if r.viewModeOf(sess) == ViewOmniscient {
 		return true
 	}
-	if len(e.OnlyIdx) > 0 {
+	if e.OnlyIdx != nil {
 		if sess == nil {
 			return false
 		}
@@ -268,6 +306,18 @@ func (r *Room) canSee(e *Event, sess *Session) bool {
 		return false
 	}
 	return true
+}
+
+// viewOf は閲覧者へ渡す内容を返す。別イベントに分けると seq の欠番で護衛成功が分かるため、同じ1件を置き換える。
+// r.mu 保持中に呼ぶ。
+func (r *Room) viewOf(e *Event, sess *Session) *Event {
+	if !e.TargetSecret || r.viewModeOf(sess) == ViewOmniscient {
+		return e
+	}
+	masked := *e
+	guarded := false
+	masked.ToIdx, masked.Guarded, masked.Text = nil, &guarded, "襲撃なし"
+	return &masked
 }
 
 func contains(list []int, v int) bool {
@@ -374,7 +424,7 @@ func (r *Room) viewerMap(sess *Session, isHost bool, mode ViewMode, claimable, c
 	}
 	if sess != nil {
 		v["user_id"] = sess.UserID
-		v["user_name"] = sess.Name
+		v["user_name"] = sess.Name()
 	}
 	return v
 }

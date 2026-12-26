@@ -3,9 +3,21 @@
 [api in English](/doc/en/api.md)
 
 エージェント用の WebSocket (`/ws`) に加えて、サーバの死活監視とゲームの観戦のための読み取り専用 HTTP API を提供します。\
-ゲームの開始・停止や設定の投入といった更新系のエンドポイントはありません。
+これらのエンドポイントに更新系はありません（ルームの作成や開始などの更新は、後述の[ルーム API](#ルーム-api-web-ui)で行います）。
 
-すべてのレスポンスに `Access-Control-Allow-Origin: *` が付与されます。
+## Origin と CORS
+
+ブラウザからの接続は `Origin` ヘッダで制限します。次のいずれかであれば受け付けます（AI用・Web の両ポート共通）。
+
+- `Origin` がない（ブラウザ以外のクライアント）
+- `Origin` のホストとポートがリクエストの `Host` と一致する（Python の `websocket-client` は既定でこの形の `Origin` を送ります）
+- `server.allowed_origins` に載っている
+
+それ以外の `Origin` では、`/ws` への接続とルーム API の更新系エンドポイントを `403` で拒否します。`Access-Control-Allow-Origin` は `server.allowed_origins` に載る `Origin` にだけ、`Vary: Origin` とともに返します。`Access-Control-Allow-Credentials` は返さないため、別オリジンから Cookie 付きの読み取りはできません。
+
+別オリジンの外部ビューアから `/realtime`・`/tts`・API を読む場合は、その Origin（例: `https://viewer.example.com`）を `server.allowed_origins` に指定してください。
+
+リバースプロキシが `Host` を書き換えると同一ホストと判定できません。nginx では `proxy_set_header Host $http_host;` を指定するか、公開 Origin を `server.allowed_origins` に追加してください。
 
 ## エンドポイント一覧
 
@@ -17,11 +29,13 @@
 | `GET /api/v1/games` | 必要 | 進行中のゲーム一覧 (`server.web.enable` が `true` の場合は公開されません) |
 | `GET /api/v1/games/{id}` | 必要 | 指定したゲームの現在状態 (同上) |
 | `GET /api/v1/games/{id}/events` | 必要 | 指定したゲームのイベント配信 (SSE) (同上) |
-| `GET /realtime/...` | 必要 | リアルタイムブロードキャストログの静的配信 |
-| `GET /tts/...` | 不要 | TTS セグメントの静的配信 |
+| `GET /realtime/...` | 必要 | リアルタイムブロードキャストログの静的配信 (`server.web.enable` が `true` の場合は公開されません) |
+| `GET /tts/...` | 必要 | TTS セグメントの静的配信 (同上) |
 
 認証欄が「必要」のエンドポイントは、設定ファイルの `server.authentication.enable` が `true` の場合に限りトークンを要求します。\
-`/realtime` は `realtime_broadcaster.enable` が、`/tts` は `tts_broadcaster.enable` が `true` の場合にのみ公開されます。
+`/realtime` は `realtime_broadcaster.enable` が、`/tts` は `tts_broadcaster.enable` が `true` の場合にのみ公開されます。\
+ただし `server.web.enable` が `true` の場合、この2つは役職や囁きを含むため公開しません（ファイルの出力は行います）。\
+`/tts` の認証は各リクエストに必要です。プレイリスト内のセグメントURLにはトークンが付かないため、プレイヤー側で `Authorization` ヘッダを付けてください。
 
 ## 認証
 
@@ -29,23 +43,27 @@
 トークンは環境変数 `SECRET_KEY` を秘密鍵とする HMAC 署名の JWT で、クレームに `role: RECEIVER` を含む必要があります。\
 （エージェントが `/ws` へ接続する際のトークンは、`role: PLAYER` とチーム名を示す `team` クレームを含む別のトークンです。）
 
-以下のいずれかの方法で渡します。
+`SECRET_KEY` は32バイト以上が必要です。未設定または短い場合、認証を有効にしたサーバは起動に失敗します。\
+`room_id` 付きのルーム接続は席トークン（レンタルAIは内部トークンも）を認証とするため、PLAYER トークンは不要です。\
+無効な PLAYER トークンや席トークンの接続は、WebSocket へのアップグレード前に `401 Unauthorized` で拒否します。
+
+以下のいずれかの方法で渡します。`/api/v1/games` はエージェント用のポート（既定 8081）で、`server.web.enable: false` の場合にのみ公開されます。
 
 ```bash
-curl "http://127.0.0.1:8080/api/v1/games?token=<TOKEN>"
-curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8080/api/v1/games
+curl "http://127.0.0.1:8081/api/v1/games?token=<TOKEN>"
+curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8081/api/v1/games
 ```
 
 トークンが無い、もしくは無効な場合は `401 Unauthorized` を返します。
 
 ## ルーム API (Web UI)
 
-`server.web.enable` が `true` の場合、Web UI 用の HTTP サーバ (`server.web.host` / `server.web.port`, 既定 8080) が別ポートで起動し、以下のルーム API を公開します。+人間の閲覧者は HttpOnly Cookie (`aiwolf_session`) のセッションで識別され、役職や個別のやり取りはセッションごとの閲覧権限でフィルタされます。+更新系のエンドポイントは Origin ヘッダによる簡易 CSRF 対策を行います。
+`server.web.enable` が `true` の場合、Web UI 用の HTTP サーバ (`server.web.host` / `server.web.port`, 既定 8080) が別ポートで起動し、以下のルーム API を公開します。人間の閲覧者は HttpOnly Cookie (`aiwolf_session`) のセッションで識別され、役職や個別のやり取りはセッションごとの閲覧権限でフィルタされます。更新系のエンドポイントは Origin ヘッダによる CSRF 対策を行います。ボディを送る場合は `Content-Type: application/json`（`; charset=` 付き可）が必要で、それ以外は `415` です。ボディは64KBまでで、超えると `413` です。
 
 | エンドポイント | 説明 |
 | --- | --- |
 | `GET /api/v1/room-presets` | 対応している人数・役職構成・通信方式の一覧 |
-| `GET /api/v1/rooms?status=active|finished&q=検索語` | 公開ルームの一覧。`active`（既定）は待機・開始中・進行中、`finished` は終了・中断した対戦記録。新しい順に最大50件 |
+| `GET /api/v1/rooms?status=active\|finished&q=検索語` | 公開ルームの一覧。`active`（既定）は待機・開始中・進行中、`finished` は終了・中断した対戦記録。新しい順に最大50件 |
 | `POST /api/v1/rooms` | ルームを作成する (body: `room_name`, `user_name`, `agent_count`, `mode`, `is_public`, `agent_source`, `rental_agents: [{name, skill}]`。従来の `rental_name` / `rental_skill` も利用可。公開が既定) |
 | `POST /api/v1/rooms/{id}/join` | 入室する (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`。mode=participate なら席を確保) |
 | `POST /api/v1/rooms/{id}/leave` | 待機中に退室する |
@@ -74,6 +92,31 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8080/api/v1/games
 
 追放・襲撃で死亡が確定すると、そのイベントと同時に席の生死・本人の視点・助言送信可否を更新します。護衛されたAIの生死は変えません。
 
+ゲーム中の公開範囲には次の例外があります。
+
+- `vote_visibility: false` の投票イベントは、生存者・死亡して神視点になった所有者・観戦者の誰にも、終了・中断するまで返しません。`true` の場合は翌日に公開します（神視点には当日から見えます）。
+- 護衛に成功した襲撃は、神視点以外には「襲撃なし」と同じ内容（`to_idx` なし、`guarded: false`、同じ `seq`）で返します。対象は神視点と終了後だけに見えます。
+- 霊媒師がいない村の霊媒結果は、神視点と終了後だけに見えます。
+
+### ルームの期限と利用上限
+
+- 待機中のルームは作成から1時間で閉じます。レンタルAIの席があるルームは、最初のレンタル予約から10分で閉じます（席を取り直しても延びません。期限を過ぎたルームでは新たにレンタルを予約できません）。閉室時は招待トークンを破棄してAIの接続を切り、`abort_reason` に理由を入れます。閉じたルームは5分後に削除します。
+- 退室した席の招待トークンは無効になり、次の利用者には新しいトークンを発行します。持ち主のいない席には接続できません。
+- ルーム作成は接続元IPごとに10分で30回までです（超過は429）。`X-Forwarded-For` は参照しないため、**リバースプロキシ配下では全利用者がこの上限を共有します**。必要に応じてプロキシ側でもIP単位の制限をかけてください。
+- 同時に存在できる待機中・進行中のルームは100件まで（超過は503）、1ルームのイベント配信接続は100件までです（超過は429）。
+- 助言は1件1000文字まで、1席につき1分あたり5件、1試合50件までです（超過は429）。レンタルAIは未読の助言を新しい順に10件・合計4000文字まで保持し、次の応答生成に成功するまで残します。
+- どのルームにも参加していないセッションは、24時間使われないと破棄します。セッションが10000件に達した場合は、参加していない古いものから破棄します。
+
+### 参加方法とエラー応答
+
+`POST /api/v1/rooms/{id}/join` の `mode` は `participate` か `spectate` だけを受け付けます（他は400）。観戦中のメンバーが `participate` で再度参加すると、空席を割り当てます。
+
+エラーは `{"error": "..."}` 形式のJSONで返します（401と静的ファイルの404を含みます）。開始の準備が整っていない場合とレンタルAIを他のルームで利用中の場合は409、レンタルAIの枠不足・利用不可は503です。
+
+`/ws` でアップグレード後に接続を拒否する場合は、理由を添えたクローズフレーム（認証・席の拒否は1008、停止準備中は1012）を送ります。
+
+SSEは接続直後にコメント行 `: connected` を送り、25秒ごとに `heartbeat` イベントを送ります。
+
 ## 各エンドポイント
 
 ### GET /api/v1/healthz
@@ -87,7 +130,8 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8080/api/v1/games
 ### GET /api/v1/readyz
 
 新しい接続を受け付けられるかどうかを示します。\
-`SIGTERM` などを受信してシャットダウン中の場合は `503 Service Unavailable` と `{"status": "draining"}` を返します。
+`SIGTERM` などを受信してシャットダウン中の場合は `503 Service Unavailable` と `{"status": "draining"}` を返します。\
+この間は `/ws` への接続と、ルームの作成・参加・開始、レンタルAI設定の更新も `503 Service Unavailable` で拒否します。
 
 ```json
 { "status": "ready" }
@@ -140,10 +184,12 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8080/api/v1/games
 イベント名は `broadcast` で、データは [ブロードキャストパケット](#ブロードキャストパケット) の JSON です。
 
 購読を開始した時点で直近のパケットが1件配信されるため、途中から接続しても現在状態を取得できます。\
-ゲームが終了すると配信は終了します。
+ゲームが終了すると配信は終了します。25秒ごとに `heartbeat` イベントも送ります。
+
+`server.web.enable: false` の場合の例です。
 
 ```bash
-curl -N http://127.0.0.1:8080/api/v1/games/<GAME_ID>/events
+curl -N http://127.0.0.1:8081/api/v1/games/<GAME_ID>/events
 ```
 
 ```text
@@ -207,7 +253,14 @@ data:{"id":"...","idx":1,"day":0,"is_day":true,"agents":[...],"event":"開始","
 - 自分の席の視点は入室セッションで自動的に開きます。キーフレーズの入力は不要です。
 - `rental_name` はチーム名兼Bot名として1〜6文字（Unicodeコードポイント）で指定します。空欄は「レンタルAI」。前後の空白を除去し、制御文字と `Over` / `Skip` / `None` は拒否します。外部AIもNAME応答をBot名として扱います。試合中の名前・投票対象・保存記録に共通で使い、同名の場合は6文字以内で番号を付加します。
 - 会話は最新発言・履歴ともに全文を表示します。レンタルAIには発言ごとの上限・基本文字数・残り文字数から算出した生成上限を伝えます。超過時は収まる文末までを使い、一文も収まらなければ省略記号を付け、短縮したことを所有者のメモに表示します。過去の記録で既に切り捨てられた本文は復元しません。
-- 接続前にモデルが構造化応答を返せるか確認します（最大35秒、成功・失敗を60秒間共有）。失敗した席は `rental_state: "failed"` となり、準備人数には入りません。準備中の `rental_error` は席の所有者、追加席は作成者にのみ表示し、原因を解消後に該当席の更新APIで再試行できます。キャッシュ期間中は前回の結果を返します。
-- 試合中も生成失敗の理由を `rental_error` に表示し、回復時にクリアします。利用枠不足・認証エラーなどは再試行せず `degraded` にします。一時的な429・5xxのみ待機後1回再試行し、連続3回の失敗・利用上限到達でも `degraded` としてその試合のAPI呼び出しを停止します。代替行動は発言終了と合法な対象の自動選択です。
-- 確認・再試行も予算に含めます。明示的な4xx拒否は生成費用に加算しません。利用量の読込・保存に失敗した場合は受付を停止します。
+- 接続前にモデルが構造化応答を返せるか確認します（最大35秒。成功と、利用枠不足・認証・モデル利用不可の失敗だけを60秒間共有します。接続断・タイムアウト・応答形式不正などは共有せず、次の確認で呼び直します）。失敗した席は `rental_state: "failed"` となり、準備人数には入りません。準備中の `rental_error` は席の所有者、追加席は作成者にのみ表示し、原因を解消後に該当席の更新APIで再試行できます。共有中の結果がある間は、その結果を返します。
+- 試合中も生成失敗の理由を `rental_error` に表示し、回復時にクリアします。利用枠不足・認証・モデル利用不可は再試行せず、直ちに `degraded` にします。一時的な408・409・429・5xxは待機後1回再試行します。その他の4xxは再試行しません。これらを含め連続3回の失敗・利用上限到達でも `degraded` としてその試合のAPI呼び出しを停止します。`degraded` になる前の失敗では、発言はスキップ可能なら `Skip`、そうでなければ短い定型発言にして、その日の発言権を残します。対象は合法な候補から自動で選びます。`degraded` 後の発言は `Over` です。
+- 確認・再試行も予算に含めます。明示的な4xx拒否は生成費用に加算しません。利用量の読込・保存に失敗した場合は、上限到達とは別の理由を表示して受付を停止し、次の受付確認で再試行して成功すれば再開します。保存できていない利用額はメモリに保持します（保存の回復前に再起動すると失われます）。
 - `OPENAI_API_KEY` が未設定、または日次予算 `AIWOLF_RENTAL_DAILY_USD` が未設定・0・到達の場合は利用不可として扱います。利用量は `AIWOLF_DATA_DIR`（既定 `./data`）の `rental-usage.json` に保存します。
+- 試合予算は `AIWOLF_RENTAL_MATCH_USD` で指定します。未設定なら日次予算と1ドルの小さい方を使い、起動時に警告します。0・数値でない・負・0.004未満の場合は受付を停止します。日次予算を超える値は日次予算に合わせます。
+- 日次予算は日本時間の0時に切り替わります（実行環境の `TZ` は影響しません）。試合ごとの利用量は日付をまたいでも引き継ぎ、試合終了時に消します。
+- `rental-usage.json` が破損していた場合は `rental-usage.json.corrupt-<日時>` へ退避して `slog.Error` を出力し、利用額が不明なまま予算を超えないよう、その日の受付を停止します（`"blocked": true` を保存し、再起動しても継続します）。日付が変わると利用額0で自動的に再開します。当日中に再開する手順は次のとおりです。
+  1. サーバを停止します。
+  2. 退避ファイルとOpenAIの利用状況ページから、当日の利用額を確認します。
+  3. `rental-usage.json` を `{"day":"YYYY-MM-DD","spent_usd":<当日の利用額>}` に書き換えます（`day` は日本時間の日付）。
+  4. サーバを起動します。

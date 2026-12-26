@@ -7,10 +7,13 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
+	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
@@ -22,6 +25,9 @@ const (
 	apiCallTimeout = 15 * time.Second
 	// actionSafetyMargin はゲームのaction期限より手前で応答を諦める余白。
 	actionSafetyMargin = 3 * time.Second
+	// 未処理の助言の上限。超えた分は古いものから捨てる。
+	maxPendingAdvice      = 10
+	maxPendingAdviceRunes = 4000
 	// dialTimeout は内部WS接続の上限。
 	dialTimeout = 10 * time.Second
 )
@@ -125,6 +131,39 @@ type worker struct {
 	info     infoIn // 直近のinfo
 	talks    []talkIn
 	whispers []talkIn
+	// サーバは前日分しか送らないため、この席が受け取った結果を日付ごとに残す。
+	history map[int]dayRecord
+	// サーバは全パケットで受信箱を空にするため、AIが読むまでここに保持する。
+	advice    []pendingAdvice
+	adviceSeq int
+}
+
+type pendingAdvice struct {
+	seq  int
+	text string
+}
+
+// addAdviceLocked は w.mu 保持中に呼ぶ。
+func (w *worker) addAdviceLocked(text string) {
+	w.adviceSeq++
+	w.advice = append(w.advice, pendingAdvice{seq: w.adviceSeq, text: text})
+	total := 0
+	for _, a := range w.advice {
+		total += utf8.RuneCountInString(a.text)
+	}
+	for len(w.advice) > 0 && (len(w.advice) > maxPendingAdvice || total > maxPendingAdviceRunes) {
+		total -= utf8.RuneCountInString(w.advice[0].text)
+		w.advice = w.advice[1:]
+	}
+}
+
+// consumeAdvice はAIに渡した範囲だけを消す。生成中に届いた分は残る。
+func (w *worker) consumeAdvice(sent adviceRange) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.advice = slices.DeleteFunc(w.advice, func(a pendingAdvice) bool {
+		return a.seq >= sent.from && a.seq <= sent.to
+	})
 }
 
 func newWorker(m *Manager, r *room.Room, seat *room.Seat, name, skill, token string, onState func(state, msg string)) *worker {
@@ -179,6 +218,13 @@ func (w *worker) dialURL() string {
 
 func (w *worker) run() {
 	defer w.mgr.removeWorker(w.seat, w)
+	// 1席の不具合で他の試合まで停止させない。
+	defer func() {
+		if v := recover(); v != nil {
+			slog.Error("レンタルAIの処理中にpanicが発生しました", "room", w.room.ID, "error", v, "stack", string(debug.Stack()))
+			w.setState("failed", "レンタルAIが内部エラーで停止しました")
+		}
+	}()
 	if err := w.mgr.preflight(w.ctx, w.room.ID); err != nil {
 		if w.ctx.Err() == nil {
 			slog.Warn("レンタルAIの応答確認に失敗しました", "room", w.room.ID, "error", err)
@@ -249,16 +295,39 @@ func (w *worker) handle(p *packetIn) {
 		w.mu.Lock()
 		w.finished = true
 		w.mu.Unlock()
+		w.mgr.budget.EndMatch(w.room.ID)
 		w.setState("finished", "")
 		return
 	}
 
+	w.observe(p)
+
+	if p.Request == "INITIALIZE" {
+		w.setState("playing", "")
+	}
+	if !actionRequests[p.Request] {
+		return
+	}
+	w.act(p.Request)
+}
+
+// observe はパケットの内容を取り込む。panic してもロックが残らないよう defer で解放する。
+func (w *worker) observe(p *packetIn) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
+	if p.Request == "INITIALIZE" {
+		w.history = nil
+	}
 	if p.Setting != nil {
 		w.setting = *p.Setting
 	}
 	if p.Info != nil {
 		w.info = *p.Info
+		w.recordHistoryLocked(p.Info)
+		for _, message := range p.Info.OwnerMessages {
+			w.addAdviceLocked(message)
+		}
+		w.info.OwnerMessages = nil
 	}
 	if len(p.TalkHistory) > 0 {
 		w.talks = append(w.talks, p.TalkHistory...)
@@ -269,15 +338,6 @@ func (w *worker) handle(p *packetIn) {
 	if p.Request == "INITIALIZE" {
 		w.started = true
 	}
-	w.mu.Unlock()
-
-	if p.Request == "INITIALIZE" {
-		w.setState("playing", "")
-	}
-	if !actionRequests[p.Request] {
-		return
-	}
-	w.act(p.Request)
 }
 
 func (w *worker) isStarted() bool {
@@ -336,13 +396,22 @@ func (w *worker) act(request string) {
 	deadline := time.Now().Add(time.Duration(actionMs) * time.Millisecond)
 	if !degraded {
 		err := w.mgr.providerError()
+		cached := err != nil
 		var out *genOutput
 		if err == nil {
 			candidates := w.targets(request)
 			if request == "ATTACK" && setting.AttackVote.AllowNoTarget {
 				candidates = append(candidates, "None")
 			}
-			out, err = w.mgr.client.generate(w.ctx, buildPrompt(w, request), schemaFor(request, candidates), deadline, w.reserveCall)
+			var input []reqMessage
+			var sent adviceRange
+			input, sent, err = buildPrompt(w, request)
+			if err == nil {
+				out, err = w.mgr.client.generate(w.ctx, input, schemaFor(request, candidates), deadline, w.reserveCall)
+			}
+			if err == nil {
+				w.consumeAdvice(sent)
+			}
 		}
 		if w.ctx.Err() != nil {
 			return
@@ -368,26 +437,42 @@ func (w *worker) act(request string) {
 				}
 				w.sendResponse(speech, validNote(note))
 			} else {
-				w.sendResponse(validTarget(out.target, w.targets(request), request, &setting), validNote(out.note))
+				candidates := w.targets(request)
+				target := strings.TrimSpace(out.target)
+				// 候補外の応答は代替行動になるため、自分を選ばせない。
+				if !slices.Contains(candidates, target) && len(candidates) > 0 && !(request == "ATTACK" && setting.AttackVote.AllowNoTarget && target == "None") {
+					target = w.pickFallback(candidates)
+				}
+				w.sendResponse(validTarget(target, candidates, request, &setting), validNote(out.note))
 			}
 			return
 		}
-		w.mgr.recordProviderError(err)
+		// 共有済みの障害を記録し直すと、停止期限が延び続ける。
+		if !cached {
+			w.mgr.recordProviderError(err)
+		}
 		msg := rentalErrorMessage(err)
 		state := "playing"
 		if degraded {
 			state = "degraded"
 			msg += " この試合では発言を終了し、対象選択は自動の代替行動で進めます。"
+		} else if request == "TALK" || request == "WHISPER" {
+			msg += " 今回はスキップか短い定型発言で代替し、次の要求で再度応答を試みます。"
 		} else {
-			msg += " 今回の行動は代替し、次の要求で再度応答を試みます。"
+			msg += " 今回の対象は自動で選び、次の要求で再度応答を試みます。"
 		}
 		w.setState(state, msg)
 		slog.Warn("レンタルAIの生成に失敗しました", "room", w.room.ID, "request", request, "error", err)
 	}
 
-	// 代替応答。発言はOver、対象系は合法な候補からランダムに選ぶ。
+	// 代替応答。対象系は合法な候補からランダムに選ぶ。
 	if request == "TALK" || request == "WHISPER" {
-		w.send("Over")
+		// Overはその日の残り発言を失うため、固定した後だけ返す。
+		if degraded {
+			w.send("Over")
+		} else {
+			w.send(fallbackSpeech(speechRulesFor(&setting, request, remainLength), remainSkip))
+		}
 		return
 	}
 	cands := w.targets(request)
@@ -395,17 +480,29 @@ func (w *worker) act(request string) {
 		w.send("None")
 		return
 	}
-	w.send(cands[rand.Intn(len(cands))])
+	w.send(w.pickFallback(cands))
+}
+
+// pickFallback は代替の対象を選ぶ。自己投票が許可されていても、他に候補があれば自分は選ばない。
+func (w *worker) pickFallback(candidates []string) string {
+	w.mu.Lock()
+	self := agentName(w.info.Agent)
+	w.mu.Unlock()
+	others := slices.DeleteFunc(slices.Clone(candidates), func(name string) bool { return name == self })
+	if len(others) > 0 {
+		candidates = others
+	}
+	return candidates[rand.Intn(len(candidates))]
 }
 
 // reserveCall は再試行も含めて席ごとの回数と共有予算を消費する。
-func (w *worker) reserveCall() (func(usage), error) {
+func (w *worker) reserveCall(cost float64) (func(usage), error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.calls >= maxCallsPerSeat {
 		return nil, errBudget
 	}
-	settle, err := w.mgr.budget.Reserve(w.room.ID)
+	settle, err := w.mgr.budget.Reserve(w.room.ID, cost)
 	if err != nil {
 		return nil, err
 	}

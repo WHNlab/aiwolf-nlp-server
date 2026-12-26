@@ -44,9 +44,15 @@ Responses can either return natural language strings from the agents in response
 Agents connect to `ws://<host>:<port>/ws`. The connection is routed in two ways depending on the query parameters.
 
 - Without query parameters: the agent is registered in the waiting room and a game starts through matchmaking, as before.
-- `?room_id=<ROOM_ID>&seat_token=<TOKEN>`: the agent joins a seat of a room created via the Web UI. Obtain the URL from the room's agent invitation information.
+- `?room_id=<ROOM_ID>&seat_token=<TOKEN>`: the agent joins a seat of a room created via the Web UI. Obtain the URL from the room's agent invitation panel.
 
 Agents that join a room receive no packets after the initial NAME request until the game starts.
+
+When authentication is enabled, connections to the waiting room require a PLAYER token (`token` query or `Authorization` header). Room connections are authenticated by the seat token and do not need one.
+
+If you send an `Origin` header, it must match the host you connect to or be listed in `server.allowed_origins`; otherwise the connection is rejected with `403`.
+
+Reply to NAME within 10 seconds, otherwise the server disconnects. Each message sent by an agent is limited to 64 KiB; exceeding it also disconnects.
 
 ### Extended Response (Room Mode)
 
@@ -204,7 +210,7 @@ The structure that contains information about the current state of the game with
 - remain_count (int | None): The maximum number of remaining possible talk or whisper requests (only for `TALK` or `WHISPER` requests).
 - remain_length (int | None): The maximum number of characters that can be consumed by remaining talk or whisper requests, excluding the minimum character count. If no limit, set to None.
 - remain_skip (int | None): The number of remaining skips allowed for talk or whisper requests (only for `TALK` or `WHISPER` requests).
-- key_phrase (str | None): A key phrase included only for agents that joined a room. When the owner enters it in the Web UI, the viewpoint of their own agent is unlocked. Pass it to your owner privately.
+- key_phrase (str | None): A key phrase included only for agents that joined a room. It exists for compatibility with legacy clients. The current Web UI has no input for it; the perspective of your own agent opens automatically with your room session.
 - owner_messages (list[str] | None): A list of advice messages from the owner, included only for agents that joined a room. All unread messages at the time of sending are delivered together.
 
 ### Judge

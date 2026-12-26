@@ -68,7 +68,8 @@ flowchart LR
 5. 必要な人数が揃うと `GameManager` が `logic.Game` を生成し、専用の goroutine で進行させます。
 6. ゲームが終了すると登録簿から取り除かれ、接続は切断されます。
 
-`SIGTERM` / `SIGINT` / `SIGHUP` を受信すると新規接続の受付を停止し、進行中のゲームがすべて終了するまで待ってから終了します。\
+`SIGTERM` / `SIGINT` / `SIGHUP` を受信すると新規接続と、ルームの作成・参加・開始の受付を停止します。\
+待機部屋とルームの進行中ゲームがすべて終了し（ルームは対戦記録の保存まで）、その後にレンタルAIと HTTP サーバを停止します。\
 この間 `GET /api/v1/readyz` は `503` を返します。
 
 ## マッチング
@@ -107,6 +108,7 @@ CSV 書式やブロードキャストパケットの組み立てといった整�
 | `observer/livestate.LiveState` | REST API と SSE のための現在状態 | 常に有効 |
 
 出力を追加する場合は `observer.GameObserver` を実装し、`newObserver` に登録します。\
+`OnFreeformTalk` はグループチャット方式で `OnTalk` に加えて呼ばれる追加通知です。発言の記録は `OnTalk` で行ってください。
 `observer.NoopObserver` を埋め込めば、必要なイベントだけを実装できます。
 
 ## 不変性のための型
@@ -123,12 +125,17 @@ observer や REST API へ渡す値は、内部状態へ到達できない読み�
 
 | 環境変数 | 用途 |
 | --- | --- |
-| `SECRET_KEY` | `server.authentication.enable` が `true` の場合のトークン検証の秘密鍵 |
+| `SECRET_KEY` | `server.authentication.enable` が `true` の場合のトークン検証の秘密鍵（32バイト以上） |
 | `HOST` | `server.web_socket.host` の上書き |
 | `PORT` | `server.web_socket.port` の上書き |
 | `PUBLIC_WS_URL` | `server.web_socket.public_url` の上書き |
 | `WEB_HOST` | `server.web.host` の上書き |
 | `WEB_PORT` | `server.web.port` の上書き |
+| `OPENAI_API_KEY` | レンタルAIが使う API キー（未設定ならレンタルは無効） |
+| `AIWOLF_RENTAL_DAILY_USD` | レンタルAIの1日の予算上限（USD、未設定・0ならレンタルは無効） |
+| `AIWOLF_RENTAL_MATCH_USD` | 1試合の予算上限（USD、既定は1日の上限と1.0の小さい方） |
+| `AIWOLF_DATA_DIR` | 利用量などの保存先（既定 `data`） |
+| `AIWOLF_REPLAY_DIR` | 対戦記録の保存先（既定 `data/room-replays`） |
 
 `HOST` と `PORT` は、設定ファイルを編集せずにコンテナ実行時のみ待ち受けアドレスを変えるためのものです。\
 未設定の場合は設定ファイルの値が使われます。
@@ -136,13 +143,22 @@ observer や REST API へ渡す値は、内部状態へ到達できない読み�
 ## Docker
 
 `Dockerfile` は CGO 無効の静的バイナリを distroless イメージに配置します。\
-`config/*.yml` を同梱しているため、単体でも起動できます。
+`config/*.yml` を同梱しているため、単体でも起動できます。\
+イメージは `HOST` / `WEB_HOST` を `0.0.0.0`、`AIWOLF_DATA_DIR` を `/data`、`AIWOLF_REPLAY_DIR` を `/data/room-replays` に設定しています。記録を残すには `/data` にボリュームを割り当ててください。
+
+```bash
+docker build -t aiwolf-nlp-server .
+docker run --rm -p 8080:8080 -p 8081:8081 -v aiwolf-data:/data aiwolf-nlp-server
+```
 
 ```bash
 docker compose up --build
 ```
 
 `docker-compose.yml` は `./config` と `./log` をマウントし、`HOST` / `PORT` を環境変数で指定します。\
+停止時にゲームの終了を待てるよう `stop_grace_period` を10分にしています。これを超えるゲームは強制終了されます。\
+コンテナは作業ディレクトリ `/`、uid 65532 で動くため、設定の `./log/...` はホストの `./log` に出力されます。\
+Linuxホストでは起動前に `mkdir -p log && sudo chown -R 65532:65532 log` を実行してください。Dockerが作る `./log` はroot所有となり、書き込めません。\
 TTS を使用する場合は `voicevox` サービスのコメントを外し、設定ファイルの `tts_broadcaster.host` に `http://voicevox:50021` を指定してください。\
 イメージには ffmpeg が含まれないため、TTS を使用する場合は ffmpeg を含むイメージを別途ビルドする必要があります。
 

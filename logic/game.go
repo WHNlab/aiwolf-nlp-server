@@ -3,6 +3,7 @@ package logic
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"runtime/debug"
 	"sync/atomic"
 
@@ -138,8 +139,14 @@ func (g *Game) Start() (winSide model.Team) {
 	return g.winSide
 }
 
+// errorThreshold はエラー0件で打ち切らないよう、切り上げて下限を1にする。
+func errorThreshold(agentCount int, ratio float64) int {
+	// 浮動小数の誤差で整数の積が切り上がらないように引く。
+	return max(1, int(math.Ceil(float64(agentCount)*ratio-1e-9)))
+}
+
 func (g *Game) shouldFinish() bool {
-	if util.CalcHasErrorAgents(g.agents) >= int(float64(len(g.agents))*g.ruleset.MaxContinueErrorRatio()) {
+	if util.CalcHasErrorAgents(g.agents) >= errorThreshold(len(g.agents), g.ruleset.MaxContinueErrorRatio()) {
 		slog.Warn("エラーが多発したため、ゲームを終了します", "id", g.id)
 		return true
 	}

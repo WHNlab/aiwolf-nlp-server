@@ -13,6 +13,16 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// maxMessageSize は1メッセージの受信上限。transport 側でも同値以下の上限を
+// 設定するため、ここで上書きしても相手の制限を緩めない。
+const maxMessageSize = 64 * 1024
+
+// errMessageQueueFull は受信キューが満杯のときの終端エラー。
+var errMessageQueueFull = errors.New("受信メッセージのキューが満杯です")
+
+// connError は atomic.Value に同じ型で入れるためのエラーの箱。
+type connError struct{ err error }
+
 // ErrEmptyTeamName はNAME応答から末尾の数字を除いた残りが空だった場合のエラー。
 var ErrEmptyTeamName = errors.New("チーム名が空です")
 
@@ -24,16 +34,6 @@ var WriteTimeout = 10 * time.Second
 // 内部テストで短縮できるようパッケージ変数にしてある。
 var PingInterval = 30 * time.Second
 var PongTimeout = 75 * time.Second
-
-// maxMessageSize は1メッセージの受信上限。transport 側でも同値以下の上限を
-// 設定するため、ここで上書きしても相手の制限を緩めない。
-const maxMessageSize = 64 * 1024
-
-// errMessageQueueFull は受信キューが満杯のときの終端エラー。
-var errMessageQueueFull = errors.New("受信メッセージのキューが満杯です")
-
-// connError は atomic.Value に同じ型で入れるためのエラーの箱。
-type connError struct{ err error }
 
 // SeatContext はルーム参加席と接続を結びつけるメタ情報。
 // Webモードの /ws?seat_token=... で接続したエージェントにのみ設定される。

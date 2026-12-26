@@ -6,7 +6,12 @@
 
 When running a released binary, `./.env` is loaded; when running directly from the repository, `./config/.env` is loaded.
 
-- `SECRET_KEY`: The secret key used for token verification when `server.authentication.enable` is set to `true` in the configuration file.
+- `SECRET_KEY`: The secret key used for token verification when `server.authentication.enable` is set to `true` in the configuration file (at least 32 bytes).
+- `OPENAI_API_KEY`: OpenAI API key used by the rental AI. Rental AI is disabled when unset.
+- `AIWOLF_RENTAL_DAILY_USD`: Daily budget cap (USD) for the rental AI. Required to use rental AI; it is disabled when unset or 0.
+- `AIWOLF_RENTAL_MATCH_USD`: Budget cap (USD) per match. When unset or 0, the smaller of the daily cap and 1.0. Values above the daily cap are lowered to it.
+- `AIWOLF_DATA_DIR`: Where rental AI usage and related data are stored (default `data`; `/data` in the Docker image).
+- `AIWOLF_REPLAY_DIR`: Where match replays are stored (default `data/room-replays`; `/data/room-replays` in the Docker image).
 
 ### Overriding the Configuration
 
@@ -20,6 +25,12 @@ When they are not set, the values from the configuration file are used.
 - `PUBLIC_WS_URL`: Overrides `server.web_socket.public_url`.
 
 ## server (Server Settings)
+
+The configuration is validated at startup; the server does not start if there are unknown keys or invalid values.
+
+- `allowed_origins`: Origins other than the same host that may connect and read from a browser (`scheme://host[:port]`; `*` is not allowed). Empty by default. See [About the REST API](/doc/en/api.md).
+
+If a port cannot be bound, or one listener stops while running, the server waits for games in progress and exits with a non-zero status.
 
 ### web_socket (WebSocket Settings)
 
@@ -36,14 +47,17 @@ An HTTP server that lets humans create rooms, watch games, and advise their own 
 - `enable`: Whether to enable the Web UI. The distributed configurations set this to `true`.
 - `host`: The hostname of the Web UI server. Operate it the same way as `web_socket.host`.
 - `port`: The port number of the Web UI server (the default is 8080).
+- `secure_cookie`: Whether to always mark the session cookie `Secure` (default `false`). Set it to `true` in production served over HTTPS behind a TLS terminator such as a reverse proxy. With `true`, browsers will not keep the cookie over plain HTTP, so seat operations fail. `X-Forwarded-Proto` is not consulted.
 
 When the Web UI is enabled, the `/api/v1/games` endpoints on the agent WebSocket server are not published.
 Use the room APIs on the web side (`GET /api/v1/rooms/...`) to watch games.
+For the same reason, `/realtime` and `/tts` are not published either.
 
 ### authentication (Authentication Settings)
 
 - `enable`: Whether to enable connection authentication via tokens.
   Typically, it should be set to `false`.
+  When `true`, startup fails if the `SECRET_KEY` environment variable is unset or shorter than 32 bytes. Room connections with `room_id` are authenticated by the seat token.
 
 ### timeout (Timeout Settings)
 
@@ -51,14 +65,14 @@ Use the room APIs on the web side (`GET /api/v1/rooms/...`) to watch games.
 - `response`: Timeout duration for agent health checks.
 - `acceptable`: Grace period on the server side.
 
-- `max_continue_error_ratio`: The maximum ratio of error agents that can continue in the game.
+- `max_continue_error_ratio`: The maximum ratio of error agents that can continue in the game (0 to 1). The game is aborted when the count reaches the player count times this ratio, rounded up (at least 1).
 
 ## game (Game Settings)
 
 - `agent_count`: The number of agents per game.
   For a 5-player game, set it to `5`, for a 9-player game, set it to `9`, and for a 13-player game, set it to `13`.
 - `max_day`: The maximum number of days in the game. If there is no limit, set it to `-1`.
-- `vote_visibility`: Whether to reveal the results of votes.
+- `vote_visibility`: Whether to reveal the results of votes. When `false`, Web rooms show vote targets to nobody until the game ends.
 
 ### talk (Talk Phase Settings)
 
@@ -76,7 +90,9 @@ Use the room APIs on the web side (`GET /api/v1/rooms/...`) to watch games.
 - `count_in_word`: Whether to count by the number of words.
 - `count_spaces`: Whether to include spaces when counting characters.
 - `per_talk`: The maximum number of characters per speech. If there is no limit, set it to `-1`.
-- `mention_length`: Additional characters when including mentions in a speech.
+- `mention_length`: Additional characters when including mentions in a speech. Set to -1 to disable.
+
+When omitted, `per_talk`, `mention_length`, `per_agent`, and `base_length` default to -1 (unlimited or disabled).
 - `per_agent`: The maximum number of characters a single agent can speak per talk/whisper phase. If there is no limit, set it to `-1`.
 - `base_length`: The minimum number of characters not included in the per-phase character limit for a single agent. If there is no limit, set it to `-1`.
 
@@ -84,16 +100,18 @@ Use the room APIs on the web side (`GET /api/v1/rooms/...`) to watch games.
 
 ### whisper (Whisper Phase Settings)
 
+The Web UI creates 5, 9, or 13 player rooms by changing only the player count, so the distributed 5-player configs also set `whisper.max_count` (a 5-player game has one werewolf, so no whisper takes place).
+
 Same as the [talk (Talk Phase Settings)](#talk-talk-phase-settings).
 
 ### vote (Voting Phase Settings)
 
-- `max_count`: The maximum number of re-votes allowed when there is a tie for 1st place.
+- `max_count`: The maximum number of re-votes allowed when there is a tie for 1st place (at least 1).
 - `allow_self_vote`: Whether to allow self-voting.
 
 ### attack_vote (Attack Phase Settings)
 
-- `max_count`: The maximum number of re-votes allowed when there is a tie for 1st place.
+- `max_count`: The maximum number of re-votes allowed when there is a tie for 1st place (at least 1).
 - `allow_self_vote`: Whether to allow self-voting.
 - `allow_no_target`: Whether to allow a day without an attack.
 
@@ -157,6 +175,16 @@ The total number of roles should match the sum of all the keys.
 Any item can be defined by adding it to `profile_encoding`.
 
 
+## Common Rules for Log Filenames
+
+The `filename` of `json_logger`, `game_logger`, and `realtime_broadcaster` is turned into the actual filename as follows.
+
+- In the values substituted for `{game_id}`, `{timestamp}`, and `{teams}`, `/`, `\`, control characters, and `..` are replaced with `_`. If the name would point outside the output directory, the game ID is used as the filename.
+- Mainly the team-name part is truncated so that the filename, including the extension, fits within 255 bytes.
+- An existing file of the same name is not overwritten; `_{game_id}` is appended instead. The distributed configuration files include `{game_id}` in `filename`.
+
+If saving a JSON log or game log fails, the game ID and path are written to the error log. At the end of a game the save is retried, then the data is moved to the OS temporary directory (`aiwolf-log-recovery-*`) and that location is written to the error log. If that also fails, the content itself is written to the error log. The final save of the real-time broadcast log behaves the same way.
+
 ## json_logger (JSON Logger Settings)
 
 - `enable`: Whether to enable output of JSON logs.
@@ -175,18 +203,24 @@ Any item can be defined by adding it to `profile_encoding`.
 > The json_logger records communication between the server and agents in JSON format, while the game_logger records the progress of the game.\
 > The game_logger is compatible with the traditional game server ([aiwolfdial/AIWolfNLPServer](https://github.com/aiwolfdial/AIWolfNLPServer)). The logs to be submitted during the preliminaries are the game_logger logs.
 
+A game log has one record per line with comma-separated columns (no quoting). To keep rows and columns intact, in values such as utterances and names an ASCII comma `,` is recorded as a full-width comma `，`, and control characters including line breaks (CR/LF, U+2028, U+2029) are recorded as spaces.
+
 ## realtime_broadcaster (Real-Time Broadcaster Settings)
 
 - `enable`: Whether to enable the real-time broadcaster.
 - `delay`: The delay time for packet transmission (used for adjusting TTS broadcaster lag).
+  Packets are written to the file and `games.json` after this delay, keeping their order. `0` writes immediately. When the server stops, pending packets are written at once.
 - `output_dir`: The directory for real-time broadcast logs.
   Please be aware that all files in this directory will be made public.
 - `filename`: The filename for the real-time broadcast logs.
   No extension is needed. `{game_id}` will be replaced with the game ID, `{timestamp}` with the timestamp, and `{teams}` with the team names.
 
+`games.json` lists only games being broadcast; finished games (once their delayed packets are written) are removed. The server fails to start if the output directory cannot be initialized.
+
 > [!NOTE]
 > The real-time broadcaster is a feature for broadcasting the progress of the game in real-time.\
 > It can be checked at [aiwolfdial.github.io/aiwolf-nlp-viewer/realtime](https://aiwolfdial.github.io/aiwolf-nlp-viewer/realtime).
+> When `server.web.enable` is `true`, the files are still written but not served from `/realtime`.
 
 ## tts_broadcaster (TTS Broadcaster Settings)
 
@@ -199,15 +233,21 @@ We recommend using the Docker image provided by VOICEVOX.\
 
 During the game server's operation, the VOICEVOX server must always be running.
 
+Only daytime talk (`talk`) and the game start/end announcements are voiced. `/tts` can be listened to while a game is in progress, so whispers are not voiced.
+
+Utterances are put into a per-game queue (up to 256 entries) and synthesized one at a time in order. The game does not wait for synthesis or playback, so the stream may lag behind the game. Utterances arriving while the queue is full are not voiced and a warning is logged. Utterances remaining at the end of a game are synthesized before the worker exits. Stopping the server also waits for synthesis, but gives up after 30 seconds.
+
+After the last utterance is synthesized, the playlist is terminated with `#EXT-X-ENDLIST`. Segments are deleted after the total playback time plus one minute. Anything not deleted before the server stops is removed on the next startup. The server fails to start if that startup cleanup fails.
+
 - `enable`: Whether to enable the TTS broadcaster.
-- `async`: Whether to enable asynchronous processing for generation.
+- `async`: Kept for compatibility; the value is not used. Speech synthesis always runs asynchronously from the game.
 - `target_duration`: The length of one segment.
 - `segment_dir`: The directory for outputting segments.
   Please be aware that all files in this directory will be made public.
 - `temp_dir`: The directory for temporary files.
   If left blank, the OS-dependent temporary directory will be used.
 - `host`: The hostname of the VOICEVOX server.
-- `timeout`: The timeout duration for VOICEVOX generation.
+- `timeout`: Timeout per utterance, applied separately to VOICEVOX generation and to the ffmpeg/ffprobe conversion.
 - `ffmpeg_path`: The path to ffmpeg.
 - `ffprobe_path`: The path to ffprobe.
 - `convert_args`: Arguments for generating a segment if the generated audio doesn't meet the segment length.

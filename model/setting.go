@@ -157,12 +157,14 @@ func NewSetting(config Config) (*Setting, error) {
 		setting.Talk.MaxLength.CountInWord = &config.Game.Talk.MaxLength.CountInWord
 		setting.Talk.MaxLength.CountSpaces = &config.Game.Talk.MaxLength.CountSpaces
 		setting.Talk.MaxLength.PerAgent = &config.Game.Talk.MaxLength.PerAgent
-		setting.Talk.MaxLength.MentionLength = &config.Game.Talk.MaxLength.MentionLength
 	}
 	if config.Game.Talk.MaxLength.BaseLength != -1 {
 		setting.Talk.MaxLength.CountInWord = &config.Game.Talk.MaxLength.CountInWord
 		setting.Talk.MaxLength.CountSpaces = &config.Game.Talk.MaxLength.CountSpaces
 		setting.Talk.MaxLength.BaseLength = &config.Game.Talk.MaxLength.BaseLength
+	}
+	// -1はメンション加算の無効を表すため、長さとして渡さない。
+	if (config.Game.Talk.MaxLength.PerAgent != -1 || config.Game.Talk.MaxLength.BaseLength != -1) && config.Game.Talk.MaxLength.MentionLength != -1 {
 		setting.Talk.MaxLength.MentionLength = &config.Game.Talk.MaxLength.MentionLength
 	}
 	if config.Game.Whisper.MaxLength.PerTalk != -1 {
@@ -174,12 +176,14 @@ func NewSetting(config Config) (*Setting, error) {
 		setting.Whisper.MaxLength.CountInWord = &config.Game.Whisper.MaxLength.CountInWord
 		setting.Whisper.MaxLength.CountSpaces = &config.Game.Whisper.MaxLength.CountSpaces
 		setting.Whisper.MaxLength.PerAgent = &config.Game.Whisper.MaxLength.PerAgent
-		setting.Whisper.MaxLength.MentionLength = &config.Game.Whisper.MaxLength.MentionLength
 	}
 	if config.Game.Whisper.MaxLength.BaseLength != -1 {
 		setting.Whisper.MaxLength.CountInWord = &config.Game.Whisper.MaxLength.CountInWord
 		setting.Whisper.MaxLength.CountSpaces = &config.Game.Whisper.MaxLength.CountSpaces
 		setting.Whisper.MaxLength.BaseLength = &config.Game.Whisper.MaxLength.BaseLength
+	}
+	// -1はメンション加算の無効を表すため、長さとして渡さない。
+	if (config.Game.Whisper.MaxLength.PerAgent != -1 || config.Game.Whisper.MaxLength.BaseLength != -1) && config.Game.Whisper.MaxLength.MentionLength != -1 {
 		setting.Whisper.MaxLength.MentionLength = &config.Game.Whisper.MaxLength.MentionLength
 	}
 	return &setting, nil

@@ -53,6 +53,14 @@ func speechRulesFor(setting *settingIn, request string, remain *int) speechRules
 	return rules
 }
 
+// fallbackSpeech は生成に失敗しても、その日の発言権が残る応答を返す。
+func fallbackSpeech(rules speechRules, remainSkip *int) string {
+	if remainSkip != nil && *remainSkip > 0 {
+		return "Skip"
+	}
+	return validSpeech("少し考えます。", rules, remainSkip)
+}
+
 // validSpeech は文として完結した部分を残す。制約内の本文には独自の200文字制限を掛けない。
 func validSpeech(s string, rules speechRules, remainSkip *int) string {
 	s = strings.TrimSpace(s)

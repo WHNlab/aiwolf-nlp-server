@@ -6,7 +6,12 @@
 
 リリースされたバイナリを実行する場合は `./.env` を、リポジトリから直接実行する場合は `./config/.env` を読み込みます。
 
-- `SECRET_KEY`: 設定ファイルの `server.authentication.enable` が `true` の場合にトークン検証時の秘密鍵
+- `SECRET_KEY`: 設定ファイルの `server.authentication.enable` が `true` の場合にトークン検証時の秘密鍵（32バイト以上）
+- `OPENAI_API_KEY`: レンタルAIが使う OpenAI API キー。未設定ならレンタルAIは無効
+- `AIWOLF_RENTAL_DAILY_USD`: レンタルAIの1日の予算上限（USD）。レンタルAIを使う場合は必須で、未設定または0なら無効
+- `AIWOLF_RENTAL_MATCH_USD`: 1試合の予算上限（USD）。未設定または0なら、1日の上限と1.0の小さい方。1日の上限より大きい値は1日の上限になる
+- `AIWOLF_DATA_DIR`: レンタルAIの利用量などの保存先（既定 `data`、Docker イメージでは `/data`）
+- `AIWOLF_REPLAY_DIR`: 対戦記録の保存先（既定 `data/room-replays`、Docker イメージでは `/data/room-replays`）
 
 ### 設定の上書き
 
@@ -20,6 +25,12 @@
 - `PUBLIC_WS_URL`: `server.web_socket.public_url` の上書き
 
 ## server (サーバ設定)
+
+起動時に設定を検証し、未知のキーや不正な値がある場合は起動しません。
+
+- `allowed_origins`: 同一ホスト以外でブラウザからの接続と読み取りを許す Origin の一覧（`scheme://host[:port]`。`*` は指定できません）。既定は空。詳細は [REST API について](/doc/ja/api.md) を参照してください。
+
+待受ポートを確保できない場合や、稼働中に一方の待受が停止した場合は、進行中のゲームの終了を待って0以外の終了コードで終了します。
 
 ### web_socket (WebSocketの設定)
 
@@ -36,14 +47,17 @@
 - `enable`: Web UIを有効にするかどうか。配布設定では `true`。
 - `host`: Web UIサーバのホスト名。`web_socket.host` と同じ運用にしてください。
 - `port`: Web UIサーバのポート番号（既定は 8080）
+- `secure_cookie`: セッションCookieに常に `Secure` を付けるかどうか（既定は `false`）。TLS終端（リバースプロキシなど）の背後でHTTPS公開する本番環境では `true` にしてください。`true` のまま平文HTTPで開くとブラウザがCookieを保存せず、席の操作ができません。`X-Forwarded-Proto` は参照しません。
 
 Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/games` 系エンドポイントは公開されません。
 観戦にはWeb側のルームAPI（`GET /api/v1/rooms/...`）を使います。
+同じ理由で `/realtime` と `/tts` も公開されません。
 
 ### authentication (認証の設定)
 
 - `enable`: トークンによる接続認証を有効にするかどうか
   基本的には `false` で問題ありません。
+  `true` の場合、環境変数 `SECRET_KEY` が未設定または32バイト未満だと起動に失敗します。`room_id` 付きのルーム接続は席トークンで認証します。
 
 ### timeout (タイムアウトの設定)
 
@@ -51,14 +65,14 @@ Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/game
 - `response`: エージェントのヘルスチェックのタイムアウト時間
 - `acceptable`: サーバ側での猶予時間
 
-- `max_continue_error_ratio`: ゲームを継続するエラーエージェントの最大割合
+- `max_continue_error_ratio`: ゲームを継続するエラーエージェントの最大割合（0以上1以下）。人数との積を切り上げた値（最低1）に達すると打ち切ります
 
 ## game (ゲーム設定)
 
 - `agent_count`: 1ゲームあたりのエージェント数
   5人ゲームの場合は `5`、9人ゲームの場合は `9`、13人ゲームの場合は `13` を指定してください。
 - `max_day`: ゲーム内の最大日数 制限無しの場合は-1
-- `vote_visibility`: 投票の結果を公開するかどうか
+- `vote_visibility`: 投票の結果を公開するかどうか。`false` の場合、Web ルームでは投票先を試合の終了まで誰にも表示しません。
 
 ### talk (トークフェーズの設定)
 
@@ -76,7 +90,9 @@ Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/game
 - `count_in_word`: 単語数でカウントするかどうか
 - `count_spaces`: 文字数でカウントする際に空白を含めるかどうか
 - `per_talk`: 1回のトークあたりの最大文字数 制限無しの場合は-1
-- `mention_length`: 1回のトークあたりのメンションを含む場合の追加文字数
+- `mention_length`: 1回のトークあたりのメンションを含む場合の追加文字数 無効の場合は-1
+
+`per_talk` `mention_length` `per_agent` `base_length` は省略すると-1（無制限・無効）になります。
 - `per_agent`: 1回のトーク/囁きフェーズあたりの1エージェントの最大文字数 制限無しの場合は-1
 - `base_length`: 1回のトーク/囁きフェーズあたりの1エージェントの最大文字数に含まない最低文字数 制限無しの場合は-1
 
@@ -84,16 +100,18 @@ Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/game
 
 ### whisper (囁きフェーズの設定)
 
+Webでは人数だけを差し替えて5人・9人・13人のルームを作るため、5人用の配布設定にも `whisper.max_count` を指定しています（5人村は人狼が1人なので囁きは発生しません）。
+
 [talk (トークフェーズの設定)](#talk-トークフェーズの設定)と同様です。
 
 ### vote (追放フェーズの設定)
 
-- `max_count`: 1位タイの場合の最大再投票回数
+- `max_count`: 1位タイの場合の最大再投票回数（1以上）
 - `allow_self_vote`: 自己投票を許可するか
 
 ### attack_vote (襲撃フェーズの設定)
 
-- `max_count`: 1位タイの場合の最大再投票回数
+- `max_count`: 1位タイの場合の最大再投票回数（1以上）
 - `allow_self_vote`: 自己投票を許可するか
 - `allow_no_target`: 襲撃なしの日を許可するか
 
@@ -157,6 +175,16 @@ Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/game
 `profile_encoding` に追加すれば、任意の項目を定義できます。
 
 
+## ログファイル名の共通規則
+
+`json_logger`、`game_logger`、`realtime_broadcaster` の `filename` は次の規則で実際のファイル名になります。
+
+- `{game_id}`、`{timestamp}`、`{teams}` に入る値の `/`、`\`、制御文字、`..` は `_` に置き換えます。出力先ディレクトリの外を指す名前になる場合は、ゲームIDをファイル名にします。
+- 拡張子を含めて255バイトに収まるよう、主にチーム名の部分を切り詰めます。
+- 同じ名前のファイルが既にある場合は上書きせず、末尾に `_{game_id}` を付けます。配布している設定ファイルは `filename` に `{game_id}` を含みます。
+
+JSONログとゲームログの保存に失敗した場合はゲームIDとパスをエラーログに出します。ゲーム終了時は再試行した後、OSの一時ディレクトリ (`aiwolf-log-recovery-*`) に退避し、退避先をエラーログに出します。退避にも失敗した場合は本文をエラーログに出します。リアルタイムブロードキャストログの終了時の保存も同様です。
+
 ## json_logger (JSONロガーの設定)
 
 - `enable`: JSONログの出力を有効にするかどうか
@@ -175,18 +203,24 @@ Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/game
 > json_loggerはサーバと各エージェントの通信をJSON形式で記録するのに対して、game_loggerはゲームの進行を記録します。\
 > game_loggerは従来のゲームサーバ([aiwolfdial/AIWolfNLPServer](https://github.com/aiwolfdial/AIWolfNLPServer))と互換性があります。予選時に提出する必要があるログはgame_loggerのログです。
 
+ゲームログは1行1レコードで、列をコンマで区切ります (引用符は使いません)。行と列が崩れないように、発言や名前などの値に含まれる半角コンマ `,` は全角コンマ `，` に、改行 (CR/LF、U+2028、U+2029) などの制御文字は半角空白に置き換えて記録します。
+
 ## realtime_broadcaster (リアルタイムブロードキャスターの設定)
 
 - `enable`: リアルタイムブロードキャスターを有効にするかどうか
 - `delay`: パケット送信の遅延時間 (TTSブロードキャスターのラグ調整用)
+  発生順を保ったまま、この時間だけ遅らせてファイルと `games.json` に書き出します。`0` なら即時に書き出します。サーバを停止するときは、保留中のパケットを直ちに書き出します。
 - `output_dir`: リアルタイムブロードキャストログの出力先ディレクトリ
   このディレクトリ内のファイルはすべて公開されるため注意してください。
 - `filename`: リアルタイムブロードキャストログのファイル名
   拡張子は不要です。`{game_id}` でゲームIDが置換されます。`{timestamp}` でタイムスタンプが置換されます。`{teams}` でチーム名が置換されます。
 
+`games.json` に載るのは配信中のゲームだけで、終了したゲーム (遅延中のパケットを書き終えたもの) は外します。出力先を初期化できない場合、サーバは起動に失敗します。
+
 > [!NOTE]
 > リアルタイムブロードキャスターは、ゲームの進行をリアルタイムで配信するための機能です。\
-> [aiwolfdial.github.io/aiwolf-nlp-viewer/realtime](https://aiwolfdial.github.io/aiwolf-nlp-viewer/realtime) で確認できます。
+> [aiwolfdial.github.io/aiwolf-nlp-viewer/realtime](https://aiwolfdial.github.io/aiwolf-nlp-viewer/realtime) で確認できます。\
+> `server.web.enable` が `true` の場合、ファイルは出力しますが `/realtime` では配信しません。
 
 ## tts_broadcaster (TTSブロードキャスターの設定)
 
@@ -199,15 +233,21 @@ VOICEVOXが提供するDocker イメージを使用することを推奨しま�
 
 ゲームサーバ起動中はVOICEVOX のサーバが常に起動状態である必要があります。
 
+音声化するのは昼の会話 (`talk`) とゲームの開始・終了の案内だけです。`/tts` は進行中でも聞けるため、囁きは音声化しません。
+
+発言はゲームごとの待ち行列 (最大256件) に積み、1件ずつ発言順に合成します。ゲームは音声の合成や再生を待たずに進むため、配信はゲームの進行より遅れることがあります。待ち行列が満杯の間の発言は音声化せず、警告ログを出します。ゲーム終了時に残っている発言は合成してから終了します。サーバを停止するときも合成の完了を待ちますが、30秒を超えた分は打ち切ります。
+
+最後の発言を合成した後、プレイリストに `#EXT-X-ENDLIST` を付けて終端します。セグメントは、再生時間の合計に1分を加えた時間が経つと削除します。サーバ停止までに削除しなかった分は、次回の起動時に削除します。起動時の削除に失敗した場合、サーバは起動に失敗します。
+
 - `enable`: TTSブロードキャスターを有効にするかどうか
-- `async`: 非同期処理による生成を有効にするかどうか
+- `async`: 互換性のために残している設定で、値は使いません。音声合成は常にゲームの進行と非同期に行います。
 - `target_duration`: 1セグメントの長さ
 - `segment_dir`: セグメントの出力ディレクトリ
   このディレクトリ内のファイルはすべて公開されるため注意してください。
 - `temp_dir`: 一時ファイルの出力ディレクトリ
   空白の場合はOS依存の一時ディレクトリを使用します。
 - `host`: VOICEVOXサーバのホスト名
-- `timeout`: VOICEVOXの生成タイムアウト時間
+- `timeout`: 1発言あたりのタイムアウト時間。VOICEVOXの生成と、ffmpeg・ffprobeによる変換のそれぞれに適用します。
 - `ffmpeg_path`: ffmpegのパス
 - `ffprobe_path`: ffprobeのパス
 - `convert_args`: 生成した音声がセグメント長を満たさない場合にセグメントを生成するための引数

@@ -37,6 +37,7 @@ type Manager struct {
 
 	mu         sync.Mutex
 	workers    map[*room.Seat]*worker
+	closed     bool // Close 後に新しいワーカーを起動しない
 	checkMu    sync.Mutex
 	checking   chan struct{}
 	checkUntil time.Time
@@ -52,15 +53,9 @@ func NewManager(cfg model.Config, apiKey string, dataDir string) *Manager {
 		host = "127.0.0.1"
 	}
 	wsURL := "ws://" + net.JoinHostPort(host, strconv.Itoa(cfg.Server.WebSocket.Port)) + "/ws"
-	budget, err := NewBudget(dataDir)
-	if err != nil {
-		slog.Error("レンタル利用量の読み込みに失敗しました", "error", err)
-		budget = NewBudgetInMemory()
-		budget.failed = true
-	}
 	m := &Manager{
 		wsURL:   wsURL,
-		budget:  budget,
+		budget:  NewBudget(dataDir),
 		workers: map[*room.Seat]*worker{},
 	}
 	if apiKey != "" {
@@ -80,8 +75,8 @@ func (m *Manager) Available() (bool, string) {
 	if m.budget.DailyCap() <= 0 {
 		return false, "レンタルAIは現在停止中です"
 	}
-	if m.budget.DailyExceeded() {
-		return false, "本日のレンタルAIの利用上限に達しました"
+	if reason := m.budget.StopReason(); reason != "" {
+		return false, reason
 	}
 	m.mu.Lock()
 	full := len(m.workers) >= maxWorkers
@@ -105,6 +100,10 @@ func (m *Manager) AvailableSlots() int {
 // Attach は席へ内部ワーカーを接続する。接続の成否はonStateで非同期に報告する。
 func (m *Manager) Attach(r *room.Room, seat *room.Seat, name, skill string, onState func(state, msg string)) error {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return ErrUnavailable
+	}
 	old := m.workers[seat]
 	if m.client == nil || old == nil && len(m.workers) >= maxWorkers {
 		m.mu.Unlock()
@@ -143,9 +142,10 @@ func (m *Manager) removeWorker(seat *room.Seat, w *worker) {
 	m.mu.Unlock()
 }
 
-// Close はすべてのワーカーを止める。
+// Close はすべてのワーカーを止め、以後の Attach を拒否する。
 func (m *Manager) Close() {
 	m.mu.Lock()
+	m.closed = true
 	ws := make([]*worker, 0, len(m.workers))
 	for _, w := range m.workers {
 		ws = append(ws, w)

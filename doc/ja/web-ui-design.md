@@ -394,7 +394,7 @@ interface RoomProjection {
 
 進行中の部屋を閉じる強制終了UIは初期版に含めない。更新APIのレスポンスは日本語の表示文と機械判定用コードを分ける。満席・二重開始は409、認証切れは401、権限不足は403、入力不正は400、制限は429、未存在は404を目安にする。
 
-- UIは同一オリジンの8080 APIを利用。HttpOnlyのセッションCookieを使い、本番HTTPSではSecure。更新APIはCSRF対策・Origin検証を行う。
+- UIは同一オリジンの8080 APIを利用。HttpOnlyのセッションCookieを使い、本番HTTPSではSecure（TLS終端の背後では `server.web.secure_cookie: true` を設定する）。更新APIはCSRF対策・Origin検証を行う。
 - SSEも同じセッションで認証し、URLにキーフレーズを入れない。接続時だけでなく配信時にも閲覧権限を適用。
 - snapshotとcursorを一貫した時点で取得し、以降を購読。取り逃し時は再取得。視点変更・セッション変更では購読を張り直す。
 - 公開用データ、本人用データ、相談のキャッシュを分離。機密レスポンスは`no-store`。秘密をlocalStorageや共有キャッシュに保存しない。

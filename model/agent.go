@@ -15,6 +15,7 @@ import (
 
 type AgentMessage struct {
 	Data []byte
+	Err  error
 }
 
 type Agent struct {

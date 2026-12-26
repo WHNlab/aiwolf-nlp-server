@@ -380,6 +380,7 @@ func (mo *MatchOptimizer) SetMatchEndByID(id string) {
 		if match.ID == id {
 			mo.EndedMatches = append(mo.EndedMatches, match.RoleIdxs)
 			mo.ScheduledMatches = append(mo.ScheduledMatches[:i], mo.ScheduledMatches[i+1:]...)
+			slog.Info("スケジュールされたマッチから削除しました", "match_id", id, "length", len(mo.ScheduledMatches))
 			slog.Info("マッチを終了済みにしました", "match_id", id, "length", len(mo.EndedMatches))
 			if err := mo.save(); err != nil {
 				slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)

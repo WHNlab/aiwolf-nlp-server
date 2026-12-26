@@ -78,7 +78,7 @@ func (s *CommunicationSession) cleanup() {
 
 func (s *CommunicationSession) allAgentsDone() bool {
 	for _, agent := range s.agents {
-		// 発言回数だけでなく文字数枯渇も発言不可とみなすため canAgentTalk で判定する
+		// エラー状態に加えて発言回数・文字数の枯渇も発言不可とみなし、canAgentTalk で判定する
 		if !agent.HasError && s.canAgentTalk(agent) {
 			return false
 		}

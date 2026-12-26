@@ -1,5 +1,5 @@
-# https://github.com/aiwolfdial/aiwolf-nlp-server/blob/main/doc/ja/config.md
-# https://github.com/aiwolfdial/aiwolf-nlp-server/blob/main/doc/en/config.md
+# https://github.com/WHNlab/aiwolf-nlp-server/blob/develop/doc/ja/config.md
+# https://github.com/WHNlab/aiwolf-nlp-server/blob/develop/doc/en/config.md
 
 server:
   web_socket:
@@ -10,6 +10,8 @@ server:
     enable: true
     host: 127.0.0.1
     port: 8080
+    secure_cookie: false # HTTPS終端の背後で公開する場合は true
+  allowed_origins: [] # 同一ホスト以外でブラウザ接続を許すOrigin（例: "https://viewer.example.com"）
   authentication:
     enable: false
   timeout:
@@ -264,21 +266,21 @@ custom_profile:
 json_logger:
   enable: true
   output_dir: ./log/json
-  filename: "{timestamp}_{teams}"
+  filename: "{timestamp}_{teams}_{game_id}"
 
 game_logger:
   enable: true
   output_dir: ./log/game
-  filename: "{timestamp}_{teams}"
+  filename: "{timestamp}_{teams}_{game_id}"
 
 realtime_broadcaster:
   enable: true
   delay: 5s
   output_dir: ./log/realtime
-  filename: "{timestamp}_{teams}"
+  filename: "{timestamp}_{teams}_{game_id}"
 
 tts_broadcaster:
-  enable: true
+  enable: false
   async: false
   target_duration: 1s
   segment_dir: ./cache/segment

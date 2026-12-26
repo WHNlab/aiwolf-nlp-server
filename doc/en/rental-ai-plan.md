@@ -94,7 +94,8 @@ An agent may still disclose its own SKILL or known role through generated speech
 - Wait for events without inference loops or periodic API polling.
 - Initial API timeout: 15 seconds per attempt. Retry transient 429/5xx errors at most once. Include backoff within a 35-second total budget and finish at least three seconds before the game's action deadline; shorter game settings take precedence.
 - Do not retry if Retry-After exceeds the remaining deadline. Never regenerate indefinitely after 401/403, refusals, or invalid output.
-- On failure, send one allowed fallback speech or legal target selection without another model call. Never SKIP when forbidden. If no legal action exists, defer to the existing game behavior.
+- On failure, send one allowed fallback speech or legal target selection without another model call. For speech, use SKIP when allowed, otherwise a short stock line, so the agent keeps its turns for the day (Over once locked into fallback). Never use SKIP where it is disallowed. When no legal action exists, defer to existing game handling.
+- Only quota, authentication, and model-access errors lock the match into fallback immediately. 408 and 409 are retryable; other 4xx responses count toward the consecutive-failure threshold.
 - After three consecutive failures or budget exhaustion, retain fallback mode for the remainder of the match and notify the owner. Do not automatically resume paid inference mid-match.
 - Send at most one action per request. Separate API transport retries from game-action resends.
 
@@ -103,11 +104,12 @@ An agent may still disclose its own SKILL or known role through generated speech
 The model page lists $0.20 per million input tokens and $1.20 per million output tokens. Match cost depends on supplied history, generated/reasoning tokens, and match length; do not promise a fixed match price before measurement. [Model pricing](https://developers.openai.com/api/docs/models/gpt-5.6-luna)
 
 - Proposed limits: one concurrent seat per user, five workers globally, 60 API attempts per seat and 200 per match, including retries. Cap each input at 8,000 tokens and output at 1,024 tokens.
-- Preserve important state, own results, and voting history structurally while trimming dialogue to fit. Summaries never become privileged instructions. Initial history management uses no separate LLM calls.
-- Reserve worker capacity throughout waiting and play. Waiting reservations expire after ten minutes unless explicitly extended; release on leaving, closing, or completion.
+- Preserve important state, own results, and voting history structurally while trimming dialogue to fit. Divination and medium results, executions, attacks, and votes are accumulated per day from only what the server sent to this seat (only the final round of a revote; attack votes for werewolves only). When the input limit is exceeded, own results outlive dialogue history. Summaries never become privileged instructions. Initial history management uses no separate LLM calls.
+- Reserve worker capacity throughout waiting and play. Waiting reservations expire after ten minutes unless explicitly extended; release on leaving, closing, or completion. (The ten-minute expiry is implemented; explicit extension is not.)
 - Require operator-configured daily and match budgets before enabling public rentals. Missing credentials or budgets make the feature unavailable.
 - Atomically reserve maximum estimated cost before each request and settle against returned usage. Retain the reservation when billing is uncertain rather than assuming zero usage. Include conservative allowances for cache writes and other applicable charges. Stop new admission at the cap.
 - Persist usage and reservations in a store such as SQLite so restarting cannot reset spending. Initially operate a single server; multiple instances require shared atomic budget management.
+- Current implementation: the user input (JSON) is capped at 24 KiB. Older dialogue is trimmed first, and the request is not sent if it still does not fit. Each reservation treats the actual request size in bytes as an upper bound on input tokens and adds the maximum output cost.
 - Cookies are weak identity. Combine session limits, IP limits from explicitly trusted proxies, and global caps; never blindly trust forwarded IP headers. Public deployment also requires server-verified Turnstile or an equivalent challenge at rental creation.
 - Do not claim to prevent all cookie resets or IP changes. Introduce login when strict per-person allocations become necessary.
 - Operational records contain model, token counts, estimated cost, latency, error category, and anonymized seat identifiers. Keep full prompts, secrets, and raw API errors out of public logs.
