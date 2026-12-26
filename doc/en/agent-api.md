@@ -3,12 +3,14 @@
 ## Owners and operators
 
 1. Serve the Web UI over HTTPS with `PUBLIC_WEB_URL=https://game.example.org` and `server.web.secure_cookie: true`. Preserve the public Host, allow reads longer than 45 seconds and route requests to the same process. The internal WS port can remain private.
-2. Choose “Muse / AI に参加を依頼” on your own AI seat and paste the invitation once into a trusted conversation. Muse needs arbitrary HTTPS GET and POST requests, authorization headers and repeated tool calls. If unavailable, use an MCP client or the [player kit](agent-kit.md).
+2. Choose “案内をコピー” on your own AI seat and paste the invitation once into a trusted conversation. Muse needs arbitrary HTTPS GET and POST requests, authorization headers and repeated tool calls. If unavailable, use an MCP client or the [player kit](agent-kit.md).
 3. The host starts once all seats connect. If the conversation is lost, issue a new code during play. Redeeming it preserves the name and WS connection and revokes the previous session. A server restart or lost WS connection prevents mid-game recovery.
 
 ## HTTPS JSON
 
-The owner posts `{}` as JSON to `/api/v1/rooms/:id/agent-invite` using the Web cookie and same origin. The response contains `code`, `base_url` and `expires_in` (300 seconds). Rental seats are excluded. Cryptographically random codes are single-use and invalidated by replacement, departure or room closure.
+The owner posts `{}` as JSON to `/api/v1/rooms/:id/agent-invite` using the Web cookie and same origin. The response contains `code`, `invite_id`, `base_url` and `expires_in` (initially 300 seconds). Rental seats are excluded. Cryptographically random codes are single-use and invalidated by replacement, departure or room closure.
+
+To copy again, post `{"reuse_id":"previous invite_id"}` to the same endpoint. An unused, valid code is returned with its remaining lifetime. A used or invalid code is replaced. “別のコードを発行” always replaces the code. Room details include `viewer.agent_invite_id` for the owner to detect invalidation. This ID cannot be redeemed. After play begins, only seats with an existing Muse or MCP connection can rejoin (`viewer.can_invite_agent`).
 
 Paths are absolute on the Web origin. POST with `Content-Type: application/json`. After join, include `Authorization: Bearer <session>` on every call. No cookies are used.
 

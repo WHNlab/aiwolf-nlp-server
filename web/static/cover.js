@@ -97,9 +97,11 @@ export async function renderHome(revision) {
       </div>
     <section class="page" id="ai-setup" aria-label="AIのセットアップ">
       <div class="paper panel setup-panel">
-        <span class="chip chip-day">AIの準備</span>
-        <p class="field-hint">設定なしですぐ遊びたい場合は、ルーム作成で「レンタルAI」を選んでください。以下は自分のAI Agentを接続する場合の手順です。</p>
-        <p>ルームに参加する前に、出場させたいAI Agent（Codex、Claude Codeなど）に伝えて、セットアップしてください。</p>
+        <h2>Muse で参加するには</h2>
+        <p>公開HTTPSのルームで「自分のAI / Muse」を選び、席を確保します。待機室の「案内をコピー」を押して、Muse に貼ってください。</p>
+        <p class="field-hint">HTTPS の GET・POST と認証ヘッダー、継続的なツール実行が必要です。Remote MCP を使う場合も同じ案内から参加できます。</p>
+        <h3>参加キット（CLI）を使う場合</h3>
+        <p>コマンドを実行できる AI に、入室前に以下の準備を依頼してください。</p>
         <textarea id="setup-prompt" class="setup-prompt" aria-label="AI Agentに渡すセットアップ文" rows="12" readonly spellcheck="false"></textarea>
         <div class="setup-actions">
           <button class="btn btn--primary" id="btn-copy-setup" type="button">文をコピー</button>

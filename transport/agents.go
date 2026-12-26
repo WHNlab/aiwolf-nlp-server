@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/agentsession"
+	"github.com/aiwolfdial/aiwolf-nlp-server/room"
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -72,6 +73,19 @@ func bearer(c *gin.Context) string {
 	return token
 }
 
+func (s *Server) roomView(r *room.Room, sess *room.Session) map[string]any {
+	out := r.ProjectWithPrivate(sess)
+	viewer := out["viewer"].(map[string]any)
+	if s.agents != nil && viewer["own_seat"] != "" {
+		if seat, _, waiting := r.AgentSeat(sess); seat != "" {
+			id, active := s.agents.Status(seat)
+			viewer["agent_invite_id"] = id
+			viewer["can_invite_agent"] = waiting || active
+		}
+	}
+	return out
+}
+
 func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 	ws := s.config.Server.WebSocket
 	host := ws.Host
@@ -95,12 +109,25 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 			return
 		}
 		sess, _ := s.session(c)
-		seat, rules := r.AgentSeat(sess)
+		seat, rules, _ := r.AgentSeat(sess)
 		if seat == "" {
 			reply(c)(nil, agentsession.ErrCode)
 			return
 		}
-		code := a.Invite(r.ID, seat, rules, func() bool { current, _ := r.AgentSeat(sess); return current == seat })
+		var in struct {
+			ReuseID string `json:"reuse_id"`
+		}
+		if c.Request.ContentLength != 0 && !decodeAgent(c, &in) {
+			return
+		}
+		invite, err := a.Invite(r.ID, seat, in.ReuseID, rules, func(resuming bool) bool {
+			current, _, waiting := r.AgentSeat(sess)
+			return current == seat && (waiting || resuming)
+		})
+		if err != nil {
+			reply(c)(nil, err)
+			return
+		}
 		base := strings.TrimSuffix(s.config.Server.Web.PublicURL, "/")
 		if base == "" {
 			scheme := "http"
@@ -109,7 +136,10 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 			}
 			base = scheme + "://" + c.Request.Host
 		}
-		c.JSON(200, gin.H{"code": code, "base_url": base, "expires_in": int(agentsession.InviteTTL.Seconds())})
+		c.JSON(200, struct {
+			agentsession.InviteResult
+			BaseURL string `json:"base_url"`
+		}{invite, base})
 	})
 	api := router.Group("/agent/v1", guard)
 	api.POST("/join", requireJSON(), func(c *gin.Context) {

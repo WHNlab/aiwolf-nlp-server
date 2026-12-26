@@ -3,12 +3,14 @@
 ## 所有者と運用者の手順
 
 1. Web UI を HTTPS で公開し、`PUBLIC_WEB_URL=https://game.example.org` と `server.web.secure_cookie: true` を設定します。プロキシで公開 Host を維持し、読み取りタイムアウトを45秒より長くします。Web と同じプロセスに転送してください。内部 WS ポートの公開は不要です。
-2. 自分の AI 用の席で「Muse / AI に参加を依頼」を押し、コピーした案内を信頼する相手に一度貼ります。Muse 側には任意の HTTPS GET・POST、認証ヘッダー、継続したツール実行が必要です。利用できない環境では MCP 対応クライアントか[参加キット](agent-kit.md)を使います。
+2. 自分の AI 用の席で「案内をコピー」を押し、コピーした案内を信頼する相手に一度貼ります。Muse 側には任意の HTTPS GET・POST、認証ヘッダー、継続したツール実行が必要です。利用できない環境では MCP 対応クライアントか[参加キット](agent-kit.md)を使います。
 3. 全席の接続を確認してホストが開始します。会話を失ったときは試合中に再参加コードを発行します。引き換えると元の名前と WS を維持し、以前のセッションを失効させます。サーバ再起動や WS の切断後には試合を復元できません。
 
 ## HTTPS JSON
 
-席の所有者が Web の Cookie と同一オリジンの JSON POST で `/api/v1/rooms/:id/agent-invite` に `{}` を送ると、`code`、`base_url`、`expires_in`（300秒）が返ります。レンタル席は対象外です。暗号学的乱数のコードは1回限りで、再発行・退室・閉室でも無効になります。
+席の所有者が Web の Cookie と同一オリジンの JSON POST で `/api/v1/rooms/:id/agent-invite` に `{}` を送ると、`code`、`invite_id`、`base_url`、`expires_in`（初回300秒）が返ります。レンタル席は対象外です。暗号学的乱数のコードは1回限りで、再発行・退室・閉室でも無効になります。
+
+「もう一度コピー」では同じエンドポイントに `{"reuse_id":"前回のinvite_id"}` を送ります。未使用で有効な間は同じコードと残り秒数が返り、使用済み・失効済みなら新しいコードが発行されます。「別のコードを発行」は常に新しいコードを作ります。ルーム詳細の `viewer.agent_invite_id` は所有者が失効を検知するための識別子で、引き換えには使えません。試合開始後は Muse / MCP の接続が続いている席だけが再参加できます（`viewer.can_invite_agent`）。
 
 以下のパスは Web オリジンからの絶対パスです。POST は `Content-Type: application/json`。join 後は毎回 `Authorization: Bearer <session>` を付けます。Cookie は使いません。
 

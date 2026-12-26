@@ -356,7 +356,7 @@ func (s *Server) handleJoinRoom(c *gin.Context) {
 		jsonError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, r.ProjectWithPrivate(sess))
+	c.JSON(http.StatusOK, s.roomView(r, sess))
 }
 
 func (s *Server) handleLeaveRoom(c *gin.Context) {
@@ -398,7 +398,7 @@ func (s *Server) handleStartRoom(c *gin.Context) {
 		jsonError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, r.ProjectWithPrivate(sess))
+	c.JSON(http.StatusOK, s.roomView(r, sess))
 }
 
 func (s *Server) handleGetRoom(c *gin.Context) {
@@ -408,7 +408,7 @@ func (s *Server) handleGetRoom(c *gin.Context) {
 		return
 	}
 	sess, _ := s.session(c)
-	out := r.ProjectWithPrivate(sess)
+	out := s.roomView(r, sess)
 	c.JSON(http.StatusOK, out)
 }
 
@@ -586,7 +586,7 @@ func (s *Server) handleQuickJoin(limit *ipRateLimiter) gin.HandlerFunc {
 			jsonError(c, err)
 			return
 		}
-		out := r.ProjectWithPrivate(sess)
+		out := s.roomView(r, sess)
 		out["quick_join"] = gin.H{"result": result}
 		c.JSON(http.StatusOK, out)
 	}
@@ -610,5 +610,5 @@ func (s *Server) handlePerspective(c *gin.Context) {
 		jsonError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, r.ProjectWithPrivate(sess))
+	c.JSON(http.StatusOK, s.roomView(r, sess))
 }

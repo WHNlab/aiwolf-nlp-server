@@ -14,7 +14,12 @@ import (
 
 func TestInviteExpiry(t *testing.T) {
 	m := New("")
-	issue := func() string { return m.Invite("room", "seat", nil, func() bool { return true }) }
+	defer m.Close()
+	issue := func() string {
+		invite, err := m.Invite("room", "seat", "", nil, func(bool) bool { return true })
+		require.NoError(t, err)
+		return invite.Code
+	}
 	old := issue()
 	fresh := issue()
 	m.invites[fresh].expires = time.Now().Add(-time.Second)
@@ -141,4 +146,39 @@ func TestFreeformPendingFollowsBroadcast(t *testing.T) {
 			require.Nil(t, s.pending)
 		})
 	}
+}
+
+func TestReuseOneTimeInvitation(t *testing.T) {
+	m := New("")
+	defer m.Close()
+	issue := func(reuseID string) InviteResult {
+		t.Helper()
+		got, err := m.Invite("room", "seat", reuseID, nil, func(bool) bool { return true })
+		require.NoError(t, err)
+		id, active := m.Status("seat")
+		require.Equal(t, got.ID, id)
+		require.NotEqual(t, got.Code, id)
+		require.False(t, active)
+		return got
+	}
+	first := issue("")
+	require.Equal(t, 300, first.ExpiresIn)
+	m.invites[first.Code].expires = time.Now().Add(50 * time.Second)
+	retry := issue(first.ID)
+	require.Equal(t, first.Code, retry.Code)
+	require.Equal(t, first.ID, retry.ID)
+	require.InDelta(t, 50, retry.ExpiresIn, 1)
+	next := issue("")
+	require.NotEqual(t, first.Code, next.Code)
+	require.NotEqual(t, first.ID, next.ID)
+	require.NotContains(t, m.invites, first.Code)
+	m.invites[next.Code].expires = time.Now().Add(-time.Second)
+	require.NotEqual(t, next.Code, issue(next.ID).Code)
+	require.Len(t, m.invites, 1)
+	require.Len(t, m.bySeat, 1)
+	_, err := m.Invite("room", "other", "", nil, func(resuming bool) bool { return resuming })
+	require.ErrorIs(t, err, ErrCode)
+	m.Close()
+	require.Empty(t, m.invites)
+	require.Empty(t, m.bySeat)
 }

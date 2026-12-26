@@ -636,17 +636,17 @@ func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
 }
 
 // AgentSeat は招待の発行・引き換え時に所有権を確認する。観戦情報は渡さない。
-func (r *Room) AgentSeat(sess *Session) (string, map[string]any) {
+func (r *Room) AgentSeat(sess *Session) (token string, rules map[string]any, waiting bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if sess == nil || (r.Status != StatusWaiting && r.Status != StatusStarting && r.Status != StatusRunning) {
-		return "", nil
+		return "", nil, false
 	}
 	seat := r.seatByUser(sess.UserID)
 	if seat == nil || seat.Source == "rental" {
-		return "", nil
+		return "", nil, false
 	}
-	return seat.Token, map[string]any{"mode": r.modeName(), "agent_count": r.AgentCnt, "role_num_map": r.roleMap()}
+	return seat.Token, map[string]any{"mode": r.modeName(), "agent_count": r.AgentCnt, "role_num_map": r.roleMap()}, r.Status == StatusWaiting
 }
 
 // 死亡直前の最後のseqを保存し、翌朝の状態通知で境界を進めない。

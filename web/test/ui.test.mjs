@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { todo, seatStatus, receipt } from '../static/lobby.js';
 import { quickPayload, showPresets } from '../static/home.js';
-import { remaining } from '../static/muse.js';
+import { remaining, museHtml, museGuide } from '../static/muse.js';
 import { soundEngine, cues, eventCue } from '../static/sound.js';
 import { outcome, newerCount, replayFrame, scenes } from '../static/replay.js';
 import { rightPanelHtml } from '../static/owner.js';
@@ -144,4 +144,20 @@ test('紙・選択カード・補足・警告の文字のコントラスト', as
       assert.ok((luminance(bg)+.05)/(luminance(fg)+.05)>=4.5,fg+' / '+bg);
     }
   }
+});
+
+test('Muse用の案内は全APIの絶対URLを示し、試合中に復帰できない席では発行しない', () => {
+  const guide = museGuide({base_url:'https://game.example.org',code:'ABCDE-FGHIJ'});
+  for (const path of ['join','wait?after=N&wait=30','act','state']) {
+    assert.ok(guide.includes('https://game.example.org/agent/v1/' + path));
+  }
+  assert.ok(guide.includes('https://game.example.org/mcp'));
+  assert.equal(guide.split('ABCDE-FGHIJ').length, 2);
+  const data = {viewer:{can_invite_agent:true},seats:[{is_mine:true,source:'external',connected:true}]};
+  assert.match(museHtml(data),/btn-muse/);
+  data.viewer.can_invite_agent = false;
+  assert.equal(museHtml(data),'');
+  data.viewer.can_invite_agent = true;
+  data.seats[0].source = 'rental';
+  assert.equal(museHtml(data),'');
 });

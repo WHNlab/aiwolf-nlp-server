@@ -24,48 +24,78 @@ var (
 const InviteTTL = 5 * time.Minute
 
 type invitation struct {
+	id, code   string
 	room, seat string
-	valid      func() bool
+	valid      func(resuming bool) bool
 	rules      map[string]any
 	expires    time.Time
+	timer      *time.Timer
 }
 
 type Manager struct {
 	mu              sync.Mutex
 	ws              string
-	invites         map[string]*invitation
+	invites, bySeat map[string]*invitation
 	seats, sessions map[string]*SeatSession
 	closed          bool
 }
 
 func New(ws string) *Manager {
-	return &Manager{ws: ws, invites: make(map[string]*invitation), seats: make(map[string]*SeatSession), sessions: make(map[string]*SeatSession)}
+	return &Manager{ws: ws, invites: make(map[string]*invitation), bySeat: make(map[string]*invitation), seats: make(map[string]*SeatSession), sessions: make(map[string]*SeatSession)}
 }
 
-func (m *Manager) Invite(room, seat string, rules map[string]any, valid func() bool) string {
+// ブラウザの別タブでも失効を検知できるよう、引き換えには使えない識別子だけを返す。
+func (m *Manager) Status(seat string) (inviteID string, connected bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for code, i := range m.invites {
-		if i.seat == seat || !time.Now().Before(i.expires) {
-			delete(m.invites, code)
-		}
+	if i := m.bySeat[seat]; i != nil && time.Now().Before(i.expires) {
+		inviteID = i.id
 	}
-	i := &invitation{room, seat, valid, rules, time.Now().Add(InviteTTL)}
+	s := m.seats[seat]
+	return inviteID, s != nil && s.conn != nil
+}
+
+func (m *Manager) removeInviteLocked(i *invitation) {
+	if i != nil && m.bySeat[i.seat] == i {
+		i.timer.Stop()
+		delete(m.invites, i.code)
+		delete(m.bySeat, i.seat)
+	}
+}
+
+type InviteResult struct {
+	ID        string `json:"invite_id"`
+	Code      string `json:"code"`
+	ExpiresIn int    `json:"expires_in"`
+}
+
+func (m *Manager) Invite(room, seat, reuseID string, rules map[string]any, valid func(resuming bool) bool) (InviteResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || !valid(m.seats[seat] != nil) {
+		return InviteResult{}, ErrCode
+	}
+	if prev := m.bySeat[seat]; prev != nil {
+		// 再コピーだけでは、すでにAIへ渡したコードの有効期限を変えない。
+		if left := time.Until(prev.expires); prev.id == reuseID && left > 0 {
+			return InviteResult{prev.id, prev.code, int((left + time.Second - 1) / time.Second)}, nil
+		}
+		m.removeInviteLocked(prev)
+	}
 	for {
 		raw := rand.Text()
 		code := raw[:5] + "-" + raw[5:10]
 		if m.invites[code] != nil {
 			continue
 		}
-		m.invites[code] = i
-		time.AfterFunc(InviteTTL, func() {
+		i := &invitation{id: rand.Text(), code: code, room: room, seat: seat, valid: valid, rules: rules, expires: time.Now().Add(InviteTTL)}
+		m.invites[code], m.bySeat[seat] = i, i
+		i.timer = time.AfterFunc(InviteTTL, func() {
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			if m.invites[code] == i {
-				delete(m.invites, code)
-			}
+			m.removeInviteLocked(i)
 		})
-		return code
+		return InviteResult{i.id, i.code, int(InviteTTL.Seconds())}, nil
 	}
 }
 
@@ -82,8 +112,8 @@ func (m *Manager) Join(ctx context.Context, in JoinInput) (map[string]any, error
 	code := strings.ToUpper(strings.TrimSpace(in.Code))
 	m.mu.Lock()
 	i := m.invites[code]
-	delete(m.invites, code)
-	if m.closed || i == nil || !time.Now().Before(i.expires) || !i.valid() {
+	m.removeInviteLocked(i)
+	if m.closed || i == nil || !time.Now().Before(i.expires) || !i.valid(m.seats[i.seat] != nil) {
 		m.mu.Unlock()
 		return nil, ErrCode
 	}
@@ -100,7 +130,7 @@ func (m *Manager) Join(ctx context.Context, in JoinInput) (map[string]any, error
 			resp.Body.Close()
 		}
 		m.mu.Lock()
-		if err != nil || m.closed || !i.valid() {
+		if err != nil || m.closed || !i.valid(true) {
 			if conn != nil {
 				conn.Close()
 			}
@@ -166,7 +196,9 @@ func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closed = true
-	clear(m.invites)
+	for _, i := range m.invites {
+		m.removeInviteLocked(i)
+	}
 	clear(m.sessions)
 	for _, s := range m.seats {
 		if s.conn != nil {
