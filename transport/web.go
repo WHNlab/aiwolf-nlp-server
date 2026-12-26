@@ -66,7 +66,11 @@ func (s *Server) buildWebRouter() *gin.Engine {
 		c.Data(http.StatusOK, "text/plain; charset=utf-8", data)
 	})
 
-	rooms := api.Group("/rooms")
+	// CDN経由でも所有者の視点や招待情報を他の閲覧者に再利用させない。
+	rooms := api.Group("/rooms", func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		c.Next()
+	})
 	rooms.GET("", s.handleListRooms)
 	createLimit := newIPRateLimiter(createRoomLimit, createRoomWindow)
 	rooms.POST("", s.checkOrigin(), requireJSON(), createLimit.middleware(room.ErrCreateRateLimited.Error()), s.handleCreateRoom)
@@ -201,7 +205,7 @@ func (s *Server) session(c *gin.Context) (*room.Session, bool) {
 
 func (s *Server) setSessionCookie(c *gin.Context, sess *room.Session) {
 	// TLS終端の背後は設定で指定する。X-Forwarded-Proto は偽装できるため参照しない。
-	secure := c.Request.TLS != nil || s.config.Server.Web.SecureCookie
+	secure := c.Request.TLS != nil || s.config.Server.Web.SecureCookie || strings.HasPrefix(s.config.Server.Web.PublicURL, "https://")
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    sess.Token,

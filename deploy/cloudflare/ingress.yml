@@ -1,0 +1,12 @@
+# リモート管理の Tunnel では、対象ホストのルートだけを更新する。
+# 他のホストを含む Tunnel の設定全体を、この例で置き換えない。
+ingress:
+  - hostname: zinro.nyaolab.com
+    service: http://127.0.0.1:8080
+  - hostname: zinro-ws.nyaolab.com
+    path: ^/ws$
+    service: http://127.0.0.1:8081
+  - hostname: zinro-ws.nyaolab.com
+    path: ^/api/v1/(healthz|readyz)$
+    service: http://127.0.0.1:8081
+  - service: http_status:404

@@ -1,0 +1,24 @@
+# Cloudflare Tunnel で公開する
+
+この構成はゲームサーバーと cloudflared が同じ Linux ホストで動く場合に使います。Web・MCP とエージェント用 WebSocket を同じ Go プロセスに転送します。対戦中の状態はメモリ上にあるため、複数レプリカへの分散は行いません。永続データには既存の Compose プロジェクトの `aiwolf-replays` ボリュームを使います。[Cloudflare Containers の標準ディスクは一時的](https://developers.cloudflare.com/containers/faq/)です。
+
+| 利用者の接続先（443） | ホスト上の転送先 |
+| --- | --- |
+| `https://zinro.nyaolab.com`（Web、`/agent/v1`、`/mcp`、SSE） | `http://127.0.0.1:8080` |
+| `wss://zinro-ws.nyaolab.com/ws`、同ホストの `/api/v1/healthz` と `/api/v1/readyz` | `http://127.0.0.1:8081` |
+
+## 配置と切替
+
+1. Docker Compose の `!override` 対応版と cloudflared を用意します。既存のプロジェクト名、`/data` のバックアップ、カスタマイズした設定ファイルの有無を確認します。既定の本番構成はイメージ内の `default_5.yml` を使います。必要な環境変数はプロジェクトの `.env` またはホストに設定します。トンネルの認証情報は cloudflared で管理します。
+2. リポジトリのルートで `python3 scripts/check_cloudflare.py` を実行します。Compose の転送先・公開 URL・永続ボリュームと [ingress のルール](../../deploy/cloudflare/ingress.yml)をオフラインで検証します。
+3. 進行中のゲームが終了してから以下を実行します。運用中の旧サーバーと新サーバーで同じデータ領域に同時に書き込まないでください。
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.production.yml up -d --build
+python3 scripts/check_cloudflare.py --local
+```
+
+4. 転送先が両方とも正常なら、Cloudflare のリモート管理 Tunnel で対象の公開ホスト名とパスだけを表のとおり更新します。WS 側のパスは上記 ingress の正規表現で制限し、残りの経路は 404 にします。他のサービスの既存ルートを保ちます。公開 Host は維持し、WebSocket を有効にして、動的 API、MCP、SSE をキャッシュせず、45秒を超える待ち時間を許可します。Cookie は公開 URL が HTTPS の場合に自動で Secure になります。
+5. `python3 scripts/check_cloudflare.py --public` で両方の公開応答を確認します。最後に実ブラウザで入室し、表示された案内の Viewer URL と参加先、WS の NAME 応答、SSE の更新、再参加を確認します。ヘルスチェックだけではゲームの完走を保証できません。
+
+502 では [Cloudflare のトラブルシューティング](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/troubleshoot-tunnels/common-errors/)に従い、Tunnel の接続とホストの待受を別々に確認します。403 の場合は入口のアクセス制限も確認します。切り戻すときは以前のイメージとポートを復元してから、対応する転送先に戻します。データを保存するため、ボリュームを削除する操作は避けます。

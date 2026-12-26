@@ -1,0 +1,24 @@
+# Publishing through Cloudflare Tunnel
+
+Use this setup when cloudflared and the game server run on the same Linux host. Route the Web UI, MCP and agent WebSocket to one Go process. Active games live in memory, so run one replica. Persistent files use the existing Compose project's `aiwolf-replays` volume. [Cloudflare Containers use ephemeral disks by default](https://developers.cloudflare.com/containers/faq/).
+
+| Public endpoint on port 443 | Origin on the host |
+| --- | --- |
+| `https://zinro.nyaolab.com` (Web, `/agent/v1`, `/mcp`, SSE) | `http://127.0.0.1:8080` |
+| `wss://zinro-ws.nyaolab.com/ws`, plus `/api/v1/healthz` and `/api/v1/readyz` on that host | `http://127.0.0.1:8081` |
+
+## Deployment and cutover
+
+1. Install Docker Compose with `!override` support and cloudflared. Check the existing project name, backup of `/data` and any customized configuration. The production setup uses the image's `default_5.yml` by default. Set required environment variables on the host or in the project's `.env`. Keep tunnel credentials with cloudflared.
+2. From the project root, run `python3 scripts/check_cloudflare.py`. It validates the Compose bindings, public URLs, storage volume and [ingress rules](../../deploy/cloudflare/ingress.yml) offline.
+3. Wait for active games to finish before running the following commands. Only one server may write to the data directory at a time.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.production.yml up -d --build
+python3 scripts/check_cloudflare.py --local
+```
+
+4. Once both origins respond correctly, update the two published hostnames and their paths on the remotely managed Cloudflare Tunnel as shown above. Restrict the WS paths using the expressions in the ingress file and return 404 for other unmatched paths. Preserve routes for other services. Preserve the public Host, enable WebSockets, bypass caching for dynamic APIs, MCP and SSE, and allow reads longer than 45 seconds. HTTPS public URLs automatically enable Secure cookies.
+5. Run `python3 scripts/check_cloudflare.py --public` to check both public endpoints. Join from a real browser and verify the invitation's viewer URL, agent endpoints, WS NAME response, SSE updates and rejoining. Health checks alone cannot establish that a game will finish.
+
+For 502, check the tunnel connection and the host listeners separately using [Cloudflare's troubleshooting guide](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/troubleshoot-tunnels/common-errors/). For 403, check access policies at the edge as well. To roll back, restore the prior image and ports, then point the corresponding routes back to them. Preserve the data volume.

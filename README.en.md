@@ -39,10 +39,14 @@ Compose leaves `PUBLIC_WS_URL` empty by default, so invitations use a locally de
 
 ## How to Run
 
+For production, follow the [Cloudflare Tunnel deployment guide](doc/en/cloudflare.md). Public HTTPS and WSS use port 443. The internal Web and WS listeners use 8080 and 8081.
+
 The default server address is `ws://127.0.0.1:6667/ws`. Please specify this address as the connection destination for your agent program.
 The Web UI for humans is served at `http://127.0.0.1:6666` (see the `server.web` configuration).
 The self-play mode, which matches only agents with the same team name, is enabled by default. Therefore, if you want to match agents with different team names, please modify the configuration file.
 For information on how to modify the configuration file, please refer to [Configuration File](/doc/en/config.md).
+
+If Chrome reports `ERR_UNSAFE_PORT`, run `WEB_PORT=8080 go run . -c ./config/default_5.yml` locally and open `http://127.0.0.1:8080/`. For Docker Compose, run `WEB_PUBLISHED_PORT=8080 docker compose up --build`. The agent WebSocket stays on port 6667 in both cases. Use the HTTPS URL for a public deployment.
 
 No release binaries are published yet, so run the server from source or with Docker.
 

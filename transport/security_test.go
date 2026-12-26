@@ -259,3 +259,18 @@ func TestServeDrainsWhenListenerFails(t *testing.T) {
 		t.Fatal("停止しません")
 	}
 }
+
+func TestSecureSessionAtHTTPSOrigin(t *testing.T) {
+	cfg := testConfig(t, true, false)
+	cfg.Server.Web.PublicURL = "https://game.example.org"
+	cfg.Server.Web.SecureCookie = false
+	s, _ := newTestServer(t, cfg)
+	out := serveWeb(s, "POST", "/api/v1/rooms", createBody, map[string]string{"Content-Type": "application/json"})
+	cookies := out.Result().Cookies()
+	if len(cookies) == 0 || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatal("HTTPS公開時に保護されたCookieが発行されません")
+	}
+	if !strings.Contains(out.Header().Get("Cache-Control"), "no-store") {
+		t.Fatal("個別のルーム情報をキャッシュできます")
+	}
+}
