@@ -72,7 +72,7 @@ For the same reason, `/realtime` and `/tts` are not published either.
 ## game (Game Settings)
 
 - `agent_count`: The number of agents per game.
-  For a 5-player game, set it to `5`, for a 9-player game, set it to `9`, and for a 13-player game, set it to `13`.
+  For a 5-player game, set it to `5`, for a 7-player game, set it to `7`, for a 9-player game, set it to `9`, and for a 13-player game, set it to `13`.
 - `max_day`: The maximum number of days in the game. If there is no limit, set it to `-1`.
 - `vote_visibility`: Whether to reveal the results of votes. When `false`, Web rooms show vote targets to nobody until the game ends.
 
@@ -102,7 +102,7 @@ When omitted, `per_talk`, `mention_length`, `per_agent`, and `base_length` defau
 
 ### whisper (Whisper Phase Settings)
 
-The Web UI creates 5, 9, or 13 player rooms by changing only the player count, so the distributed 5-player configs also set `whisper.max_count` (a 5-player game has one werewolf, so no whisper takes place).
+The Web UI creates 5, 7, 9, or 13 player rooms by changing only the player count, so the distributed 5-player configs also set `whisper.max_count` (a 5-player game has one werewolf, so no whisper takes place).
 
 Same as the [talk (Talk Phase Settings)](#talk-talk-phase-settings).
 

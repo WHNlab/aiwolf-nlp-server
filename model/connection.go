@@ -63,6 +63,15 @@ func (b *OwnerInbox) Push(message string) {
 	b.messages = append(b.messages, message)
 }
 
+func (b *OwnerInbox) Pending() int {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.messages)
+}
+
 // Drain は詰んでいるメッセージをすべて取り出し、箱を空にする。
 func (b *OwnerInbox) Drain() []string {
 	b.mu.Lock()

@@ -1,6 +1,7 @@
 package room
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -82,6 +83,27 @@ func TestDockerImageListensOutsideAndStoresInData(t *testing.T) {
 	for _, v := range []string{"HOST=0.0.0.0", "WEB_HOST=0.0.0.0", "AIWOLF_DATA_DIR=/data ", "AIWOLF_REPLAY_DIR=/data/room-replays"} {
 		if !regexp.MustCompile(`(?m)^(ENV|\s)\s*` + regexp.QuoteMeta(strings.TrimSpace(v)) + `(\s|$)`).Match(data) {
 			t.Errorf("Dockerfileに %s がありません", v)
+		}
+	}
+}
+
+func TestSevenPlayerSettings(t *testing.T) {
+	paths, err := filepath.Glob("../config/*.yml")
+	if err != nil || len(paths) == 0 {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		cfg, err := model.LoadFromPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Game.AgentCount = 7
+		want := map[string]int{"WEREWOLF": 2, "POSSESSED": 0, "SEER": 1, "BODYGUARD": 1, "VILLAGER": 3, "MEDIUM": 0}
+		if !maps.Equal(cfg.Logic.Roles[7], want) || cfg.CustomProfile.Enable && len(cfg.CustomProfile.Profiles) < 7 {
+			t.Fatal(path)
+		}
+		if _, err := model.NewSetting(*cfg); err != nil {
+			t.Fatal(path, err)
 		}
 	}
 }

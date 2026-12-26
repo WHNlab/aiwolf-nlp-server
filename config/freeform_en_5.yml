@@ -91,6 +91,13 @@ logic:
       BODYGUARD: 0
       VILLAGER: 2
       MEDIUM: 0
+    7:
+      WEREWOLF: 2
+      POSSESSED: 0
+      SEER: 1
+      BODYGUARD: 1
+      VILLAGER: 3
+      MEDIUM: 0
     9:
       WEREWOLF: 2
       POSSESSED: 1

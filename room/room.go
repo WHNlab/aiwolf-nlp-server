@@ -40,6 +40,7 @@ var (
 	ErrRoomNameTooLong   = errors.New("ルーム名が長すぎます")
 	ErrRoomFull          = errors.New("参加枠が埋まっています")
 	ErrAlreadyStarted    = errors.New("ゲームは既に開始されています")
+	ErrNotRunning        = errors.New("ゲームが進行中ではありません")
 	ErrNotReady          = errors.New("まだ開始できません")
 	ErrNotHost           = errors.New("ホストのみ実行できます")
 	ErrNotAllowed        = errors.New("権限がありません")
@@ -60,6 +61,7 @@ var (
 )
 
 const (
+	MaxRentalSlots   = 3
 	maxUserNameLen   = 24
 	maxRoomNameLen   = 48
 	maxConsultLen    = 1000
@@ -92,6 +94,8 @@ type Seat struct {
 	RentalError   string // 所有者向けの簡潔な失敗理由
 	InternalToken string // 内部ワーカー専用トークン。外部接続を拒否するための第二キー
 
+	god         bool
+	deathSeq    int
 	adviceTimes []time.Time // 直近の助言送信時刻（頻度制限用）
 	adviceCount int         // この試合で送った助言の件数
 }
@@ -119,8 +123,8 @@ type Event struct {
 	CreatedAt  time.Time `json:"at"`
 	RevealNext bool      `json:"-"` // 翌日以降に公開（投票公開設定のとき）
 	// nil は制限なし、空配列は該当者なし（神視点と終了後だけ）。
-	OnlyIdx  []int  `json:"-"` // 指定idxの席所有者のみ（生存中）
-	RoleOnly string `json:"-"` // 指定役職の席所有者のみ（生存中）
+	OnlyIdx  []int  `json:"-"` // 指定idxの席所有者のみ（死亡までの情報）
+	RoleOnly string `json:"-"` // 指定役職の席所有者のみ（死亡までの情報）
 	Private  bool   `json:"-"` // 終了後も公開しない（個別相談）
 	// 投票非公開の設定では、死亡して神視点になった所有者にも終了まで見せない。
 	HiddenUntilEnd bool `json:"-"`
@@ -169,6 +173,7 @@ type Room struct {
 	closedAt         time.Time
 	rentalDeadline   time.Time // 最初のレンタル予約で決め、席の取り直しでは延ばさない
 	archived         bool
+	archivedMode     string
 	archivedRoles    map[string]int
 	// 対戦記録のイベント本文は閲覧時にだけ読み込み、起動後は概要だけを保持する。
 	eventsLazy bool
@@ -249,7 +254,7 @@ func (r *Room) appendEvent(e *Event) {
 }
 
 // viewModeOf は閲覧者の現在の視点を決める。r.mu 保持中に呼ぶ。
-// 終了・中断後は全員が神視点（ゲーム内情報の解禁）。席所有者が死んでいれば神視点。
+// 終了・中断後は全員が神視点（ゲーム内情報の解禁）。進行中は死亡した所有者が選択した場合だけ神視点。
 func (r *Room) viewModeOf(sess *Session) ViewMode {
 	if r.Status == StatusFinished || r.Status == StatusAborted {
 		return ViewOmniscient
@@ -261,7 +266,7 @@ func (r *Room) viewModeOf(sess *Session) ViewMode {
 	if seat == nil || r.Status == StatusWaiting || r.Status == StatusStarting {
 		return ViewPublic
 	}
-	if r.Status == StatusRunning && !seat.Alive {
+	if r.Status == StatusRunning && !seat.Alive && seat.god {
 		return ViewOmniscient
 	}
 	return ViewAgent
@@ -278,7 +283,7 @@ func (r *Room) canSee(e *Event, sess *Session) bool {
 		if seat == nil {
 			return false
 		}
-		return contains(e.OnlyIdx, seat.AgentIdx)
+		return contains(e.OnlyIdx, seat.AgentIdx) && (seat.knew(e) || r.viewModeOf(sess) == ViewOmniscient)
 	}
 	if e.HiddenUntilEnd {
 		return r.Status == StatusFinished || r.Status == StatusAborted
@@ -291,7 +296,7 @@ func (r *Room) canSee(e *Event, sess *Session) bool {
 			return false
 		}
 		seat := r.seatByUser(sess.UserID)
-		if seat == nil || (r.Status == StatusRunning && !seat.Alive) {
+		if seat == nil || !seat.knew(e) {
 			return false
 		}
 		return contains(e.OnlyIdx, seat.AgentIdx)
@@ -301,7 +306,7 @@ func (r *Room) canSee(e *Event, sess *Session) bool {
 			return false
 		}
 		seat := r.seatByUser(sess.UserID)
-		if seat == nil || seat.Role != e.RoleOnly || (r.Status == StatusRunning && !seat.Alive) {
+		if seat == nil || seat.Role != e.RoleOnly || !seat.knew(e) {
 			return false
 		}
 		return true
@@ -335,6 +340,15 @@ func contains(list []int, v int) bool {
 
 // Project は閲覧者向けの部屋状態を組み立てる。
 func (r *Room) Project(sess *Session) map[string]any {
+	return r.project(sess, false)
+}
+
+// 視点切替との競合で公開情報と個別情報が異なる視点にならないよう、同じロックで取得する。
+func (r *Room) ProjectWithPrivate(sess *Session) map[string]any {
+	return r.project(sess, true)
+}
+
+func (r *Room) project(sess *Session, private bool) map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	mode := r.viewModeOf(sess)
@@ -388,7 +402,11 @@ func (r *Room) Project(sess *Session) map[string]any {
 		}
 		seats = append(seats, entry)
 	}
-	return map[string]any{
+	participants, open := r.occupancy()
+	out := map[string]any{
+		"host_name":    r.hostName(),
+		"participants": participants,
+		"open_seats":   open,
 		"room_id":      r.ID,
 		"name":         r.Name,
 		"status":       string(r.Status),
@@ -412,21 +430,51 @@ func (r *Room) Project(sess *Session) map[string]any {
 		},
 		"viewer": r.viewerMap(sess, isHost, mode, claimable, canConsult, mySeatID),
 	}
+	if private {
+		out["private_agent"] = r.privateViewLocked(sess)
+	}
+	return out
+}
+
+func (r *Room) hostName() string {
+	if host := r.Members[r.HostID]; host != nil {
+		return host.Name
+	}
+	return ""
+}
+
+func (r *Room) occupancy() (participants, open int) {
+	for _, seat := range r.Seats {
+		if seat.UserID != "" || seat.ManagedBy != "" || seat.Connected {
+			participants++
+		} else if r.Status == StatusWaiting {
+			open++
+		}
+	}
+	return
 }
 
 func (r *Room) viewerMap(sess *Session, isHost bool, mode ViewMode, claimable, canConsult bool, mySeatID string) map[string]any {
 	v := map[string]any{
-		"is_host":     isHost,
-		"view_mode":   string(mode),
-		"own_seat":    mySeatID,
-		"joined":      sess != nil && r.Members[sess.UserID] != nil,
-		"can_start":   isHost && r.Status == StatusWaiting && r.connectedCount() == r.AgentCnt,
-		"can_claim":   claimable,
-		"can_consult": canConsult,
-		"user_id":     "",
-		"user_name":   "",
+		"perspective":            "player",
+		"can_switch_perspective": false,
+		"is_host":                isHost,
+		"view_mode":              string(mode),
+		"own_seat":               mySeatID,
+		"joined":                 sess != nil && r.Members[sess.UserID] != nil,
+		"can_start":              isHost && r.Status == StatusWaiting && r.connectedCount() == r.AgentCnt,
+		"can_claim":              claimable,
+		"can_consult":            canConsult,
+		"user_id":                "",
+		"user_name":              "",
 	}
 	if sess != nil {
+		if seat := r.seatByUser(sess.UserID); seat != nil {
+			if seat.god {
+				v["perspective"] = "god"
+			}
+			v["can_switch_perspective"] = r.Status == StatusRunning && !seat.Alive
+		}
 		v["user_id"] = sess.UserID
 		v["user_name"] = sess.Name()
 	}
@@ -461,6 +509,10 @@ func (r *Room) seatGameName(idx int) string {
 func (r *Room) PrivateView(sess *Session) map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.privateViewLocked(sess)
+}
+
+func (r *Room) privateViewLocked(sess *Session) map[string]any {
 	if sess == nil {
 		return nil
 	}
@@ -477,21 +529,31 @@ func (r *Room) PrivateView(sess *Session) map[string]any {
 	know := map[string]any{}
 	role := model.RoleFromString(seat.Role)
 	mode := r.viewModeOf(sess)
-	if role == model.R_WEREWOLF || mode == ViewOmniscient {
+	if role == model.R_WEREWOLF {
 		mates := []string{}
 		for _, s := range r.sortedSeats() {
 			if s.Role == "WEREWOLF" && s.AgentIdx != seat.AgentIdx {
 				mates = append(mates, seatDisplayName(s))
 			}
 		}
-		know["werewolf_mates"] = mates
+		know["allies"] = mates
 	}
-	if role == model.R_SEER || mode == ViewOmniscient {
-		know["divine_results"] = r.judgeResults("divine_result", seat.AgentIdx)
+	if role == model.R_SEER {
+		know["divine_results"] = r.judgeResults("divine_result", seat)
 	}
-	if role == model.R_MEDIUM || mode == ViewOmniscient {
-		know["medium_results"] = r.judgeResults("medium_result", seat.AgentIdx)
+	if role == model.R_MEDIUM {
+		know["medium_results"] = r.judgeResults("medium_result", seat)
 	}
+	if mode == ViewOmniscient {
+		seats := r.sortedSeats()
+		sort.Slice(seats, func(i, j int) bool { return seats[i].AgentIdx < seats[j].AgentIdx })
+		roles := make([]map[string]any, 0, len(seats))
+		for _, s := range seats {
+			roles = append(roles, map[string]any{"agent_idx": s.AgentIdx, "name": seatDisplayName(s), "role": s.Role, "alive": s.Alive})
+		}
+		out["god_roles"] = roles
+	}
+	out["advice"] = map[string]int{"sent": seat.adviceCount, "delivered": seat.adviceCount - seat.Inbox.Pending(), "remaining": maxAdvicePerGame - seat.adviceCount}
 	out["knowledge"] = know
 	return out
 }
@@ -508,6 +570,9 @@ func seatDisplayName(s *Seat) string {
 
 // modeName は通信方式の表示名を返す。
 func (r *Room) modeName() string {
+	if r.archivedMode != "" {
+		return r.archivedMode
+	}
 	if r.Config.Game.Talk.Duration != nil || r.Config.Game.Whisper.Duration != nil {
 		return "freeform"
 	}
@@ -515,10 +580,10 @@ func (r *Room) modeName() string {
 }
 
 // judgeResults は本人宛ての占い・霊媒結果を読みやすい形で返す。r.mu 保持中に呼ぶ。
-func (r *Room) judgeResults(kind string, agentIdx int) []map[string]any {
+func (r *Room) judgeResults(kind string, seat *Seat) []map[string]any {
 	results := []map[string]any{}
 	for _, e := range r.Events {
-		if e.Type != kind || !contains(e.OnlyIdx, agentIdx) {
+		if e.Type != kind || !contains(e.OnlyIdx, seat.AgentIdx) || !seat.knew(e) {
 			continue
 		}
 		entry := map[string]any{"day": e.Day, "result": e.Result}
@@ -582,4 +647,35 @@ func (r *Room) AgentSeat(sess *Session) (string, map[string]any) {
 		return "", nil
 	}
 	return seat.Token, map[string]any{"mode": r.modeName(), "agent_count": r.AgentCnt, "role_num_map": r.roleMap()}
+}
+
+// 死亡直前の最後のseqを保存し、翌朝の状態通知で境界を進めない。
+func (s *Seat) die(seq int) {
+	if s.Alive {
+		s.Alive = false
+		s.deathSeq = seq
+	}
+}
+
+func (s *Seat) knew(e *Event) bool { return s.Alive || e.Seq <= s.deathSeq }
+
+func (m *Manager) SetPerspective(r *Room, sess *Session, mode string) error {
+	if mode != "player" && mode != "god" {
+		return ErrInvalidInput
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.Status != StatusRunning {
+		return ErrNotRunning
+	}
+	if sess == nil {
+		return ErrNotAllowed
+	}
+	seat := r.seatByUser(sess.UserID)
+	if seat == nil || seat.Alive {
+		return ErrNotAllowed
+	}
+	seat.god = mode == "god"
+	m.broadcastLocked(r)
+	return nil
 }

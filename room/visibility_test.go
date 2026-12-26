@@ -16,7 +16,7 @@ func visibilityRoom(voteVisibility bool) (*gameRecorder, *Session, *Session) {
 		Members: map[string]*Member{}, subs: map[int]*subscriber{},
 		Seats: []*Seat{
 			{ID: "s1", UserID: "alive", AgentIdx: 1, Alive: true, Role: "VILLAGER"},
-			{ID: "s2", UserID: "dead", AgentIdx: 2, Alive: false, Role: "VILLAGER"},
+			{ID: "s2", UserID: "dead", AgentIdx: 2, Alive: false, god: true, Role: "VILLAGER"},
 		},
 	}
 	r.Config.Game.VoteVisibility = voteVisibility
@@ -138,5 +138,98 @@ func TestMediumResultWithoutMediumIsNotPublic(t *testing.T) {
 	}
 	if len(eventsOfType(g, dead, "medium_result")) != 1 {
 		t.Fatal("神視点には見える必要があります")
+	}
+}
+
+func TestDeathPerspectiveHistoryAndStream(t *testing.T) {
+	for _, role := range []string{"WEREWOLF", "MEDIUM", "VILLAGER"} {
+		t.Run(role, func(t *testing.T) {
+			g, owner, _ := visibilityRoom(false)
+			r := g.room
+			r.Seats[0].Role = role
+			r.Seats[1].Role = "WEREWOLF"
+			secret := func() {
+				g.append(&Event{Type: "whisper", RoleOnly: "WEREWOLF"})
+				g.append(&Event{Type: "medium_result", OnlyIdx: g.idxOfRole("MEDIUM")})
+			}
+			secret()
+			g.OnExecute("", 1, &model.AgentView{Idx: 1}, model.GameState{})
+			ch, cancel, _ := g.manager.Subscribe(r, owner)
+			defer cancel()
+			secret()
+			g.OnOwnerMessage("", 1, model.AgentView{Idx: 1}, "死亡後")
+			if len(ch) != 0 {
+				t.Fatal("死亡後の秘密が配信されました")
+			}
+			g.OnDayStatus("", 2, []model.AgentStatus{{Idx: 1, Status: "DEAD"}})
+			for len(ch) > 0 {
+				<-ch
+			}
+			for _, mode := range []string{"", "god", "player"} {
+				if mode != "" {
+					if err := g.manager.SetPerspective(r, owner, mode); err != nil {
+						t.Fatal(err)
+					}
+					if len(ch) != 1 {
+						t.Fatal("視点更新の通知がありません")
+					}
+					<-ch
+				}
+				out := r.ProjectWithPrivate(owner)
+				viewer := out["viewer"].(map[string]any)
+				priv := out["private_agent"].(map[string]any)
+				knowledge := priv["knowledge"].(map[string]any)
+				god := mode == "god"
+				if (viewer["view_mode"] == "omniscient") != god || (priv["god_roles"] != nil) != god || viewer["can_switch_perspective"] != true || out["seats"].([]map[string]any)[0]["role"] != role {
+					t.Fatal(out)
+				}
+				if (knowledge["allies"] != nil) != (role == "WEREWOLF") {
+					t.Fatal(knowledge)
+				}
+				if role == "MEDIUM" && len(knowledge["medium_results"].([]map[string]any)) != 1 {
+					t.Fatal(knowledge)
+				}
+				whispers, results := 0, 0
+				if god {
+					whispers, results = 2, 3
+				} else if role == "WEREWOLF" {
+					whispers = 1
+				} else if role == "MEDIUM" {
+					results = 1
+				}
+				if len(eventsOfType(g, owner, "whisper")) != whispers || len(eventsOfType(g, owner, "medium_result")) != results || len(eventsOfType(g, owner, "execute")) != 1 {
+					t.Fatal(mode)
+				}
+			}
+			r.Status = StatusFinished
+			if role == "VILLAGER" && len(r.PrivateView(owner)["knowledge"].(map[string]any)) != 0 {
+				t.Fatal("終了後に村人の知識が増えました")
+			}
+		})
+	}
+}
+
+func TestDayStatusDeathAndAdvice(t *testing.T) {
+	g, s, _ := visibilityRoom(true)
+	seat := g.room.Seats[0]
+	seat.Inbox = model.NewOwnerInbox()
+	seat.Role = "SEER"
+	for range 2 {
+		if err := g.manager.SendAdvice(g.room, s, "助言"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []int{0, 2} {
+		a := g.room.PrivateView(s)["advice"].(map[string]int)
+		if a["sent"] != 2 || a["delivered"] != n || a["remaining"] != 48 {
+			t.Fatal(a)
+		}
+		seat.Inbox.Drain()
+	}
+	g.append(&Event{Type: "divine_result", OnlyIdx: []int{1}})
+	g.OnDayStatus("", 2, []model.AgentStatus{{Idx: 1, Status: "DEAD"}})
+	g.append(&Event{Type: "divine_result", OnlyIdx: []int{1}})
+	if len(eventsOfType(g, s, "divine_result")) != 1 {
+		t.Fatal("死亡後の占い結果が見えます")
 	}
 }

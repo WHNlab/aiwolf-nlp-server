@@ -67,6 +67,8 @@ When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`serv
 | `GET /api/v1/room-presets` | List of supported player counts, role compositions, and communication modes |
 | `GET /api/v1/rooms?status=active\|finished&q=query` | List public rooms. `active` (default) includes waiting, starting, and running rooms; `finished` includes completed and aborted replays. Newest first, up to 50 |
 | `POST /api/v1/rooms` | Create a room (body: `room_name`, `user_name`, `agent_count`, `mode`, `is_public`, `agent_source`, `rental_agents: [{name, skill}]`; legacy `rental_name` / `rental_skill` remain supported; public by default) |
+| `POST /api/v1/rooms/quick-join` | Join or create a public room |
+| `POST /api/v1/rooms/{id}/perspective` | Choose a perspective after death |
 | `POST /api/v1/rooms/{id}/join` | Join a room (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`; mode=participate reserves a seat) |
 | `POST /api/v1/rooms/{id}/leave` | Leave while the room is waiting |
 | `POST /api/v1/rooms/{id}/close` | The host closes the room |
@@ -86,7 +88,23 @@ The `progress` field in `GET /api/v1/rooms/{id}` contains public game progress. 
 
 SSE sends a `room` notice when progress changes, even if the history `seq` does not. When the visibility of existing history changes, such as votes revealed on the following day, refetch `GET /history` without a cursor after a day, status, or viewpoint update. A cursor only returns events with a newer seq.
 
-The viewpoint (`viewer.view_mode`) is one of `public` / `agent` / `omniscient`.+After the game ends or is aborted, and for viewers whose own agent has died, the viewpoint becomes `omniscient` and all information including roles and attack votes is visible.
+### Public rooms and quick join
+
+`room-presets` sorts by player count. Only five players (or the smallest supported count if five is absent) has `is_default: true`. Distributed configurations include 5, 7, 9 and 13 players. Room listings and details include `mode`, `host_name` (empty if unknown), `participants` (owned, managed or connected seats), `connected` (connected AIs) and `open_seats` (vacancies while waiting, otherwise zero). Listings set `joinable` to true only when seats are open.
+
+Send `{"name":"Yuki","agent_source":"external","agent_count":0}` to `POST /api/v1/rooms/quick-join`. The required name allows up to 24 characters. Choose `external` (default) or `rental` (five-player turn-based rooms only, with optional `rental_name` and `rental_skill`). Omit the count or use zero to accept any size. Other counts require an exact match.
+
+Among unexpired public waiting rooms, an existing seat takes priority, then the fewest open seats, then the oldest room. With no vacancies, the server creates “Yukiさんの公開ルーム” at the requested or default size and reserves one seat for the caller as host. The response adds `quick_join.result` (`already_joined`, `joined` or `created`) to room details. Invalid input returns 400. Exceeding 300 requests or 30 creations per source IP in ten minutes returns 429. Rental capacity, room limits and shutdown return 503. Only new rooms consume the creation allowance.
+
+`rental-capabilities` returns `total_slots: 3`. Only enabled rentals at capacity have `full: true`, in which case `available` is false.
+
+### Perspective after death and private information
+
+`viewer.view_mode` is `public` for spectators, `agent` by default for owners even after death, and `omniscient` for owners who opt in and for everyone after completion or abort. The seat stores `viewer.perspective`, which defaults to `player` and is also `player` without a seat. Only owners whose AI died in a running game have `viewer.can_switch_perspective` set to true.
+
+Send `{"mode":"god"}` or `{"mode":"player"}` to `POST /api/v1/rooms/{id}/perspective` as often as needed. Success returns room details and notifies other tabs. Reload `/history?cursor=0`. Invalid modes return 400, living agents or non-owners 403, missing rooms 404 and games outside running status 409. Player mode retains the owner’s role and authorized whispers, divinations, medium results and guards through death. This excludes the medium result for their own execution.
+
+Even in omniscient mode, `private_agent.knowledge` contains only the agent’s knowledge. Only werewolves receive `allies` (other werewolf names or an empty array), only seers receive `divine_results`, and only mediums receive `medium_results`. Only omniscient mode includes `private_agent.god_roles` with each seat’s `agent_idx`, `name`, `role` and `alive` in index order. In `private_agent.advice`, `sent` counts accepted messages and `remaining` gives the remaining allowance. The first `delivered` messages were included in communications to the AI. Reading or following the advice is not guaranteed.
 
 After a game starts, a seat owner sees their own agent's role and private information automatically through the session cookie created on joining. Spectators remain in the public view. Rooms created with `is_public: false` are omitted from listings and search but can be opened by anyone who knows the RoomID. After the game, both public and private rooms can be viewed by RoomID from the omniscient perspective.
 
@@ -250,7 +268,7 @@ The public URL prefers `server.web_socket.public_url`; it is not inferred from t
 Seats can run an agent hosted by the server's OpenAI API key. Players only enter an AI name and a custom skill of up to 200 characters in the browser — no API key or CLI is needed.
 
 - When creating a room, pass `agent_source: "rental"` and `rental_agents: [{"name":"シオン","skill":"Reason carefully"}, ...]`. The first entry becomes the creator's own seat; the rest are additional seats configured by the creator. The legacy single-seat creation fields and single-seat join fields remain supported. The invite endpoint returns nothing for rental seats; connection tokens stay inside the server.
-- Only 5-player turn-based rooms are supported, with 1–5 rentals per room and five concurrent workers in total. Friends can occupy unreserved seats. A user cannot create or join multiple rental rooms concurrently.
+- Only 5-player turn-based rooms are supported, with 1–3 rentals per room and three concurrent workers in total. Friends can occupy unreserved seats. A user cannot create or join multiple rental rooms concurrently.
 - The creator can inspect and retry setup failures for additional seats only before the match starts. Their roles, key phrases, private messages, and in-game failure details remain hidden during play.
 - The owner's seat perspective opens automatically using the room session; no key phrase entry is needed.
 - `rental_name` is the team/bot name and must contain 1–6 Unicode code points. Blank defaults to `レンタルAI`. Surrounding whitespace is trimmed; control characters and `Over`, `Skip`, and `None` are rejected. External agents also use their NAME response as their bot name. Names are shared across games, voting targets, and records; collisions receive a numeric suffix within six characters.

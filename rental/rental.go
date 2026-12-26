@@ -17,7 +17,7 @@ import (
 
 const (
 	// maxWorkers は同時に動かせるレンタルAIの上限。待機中も数える。
-	maxWorkers = 5
+	maxWorkers = room.MaxRentalSlots
 	// maxCallsPerSeat は1席あたりのAPI呼び出し上限（再試行込み）。
 	maxCallsPerSeat = 60
 	// maxConsecFailures は連続失敗でその試合を代替動作へ固定する閾値。
@@ -69,32 +69,33 @@ func NewManager(cfg model.Config, apiKey string, dataDir string) *Manager {
 
 // Available は利用可否とユーザー向け理由を返す。キー・内部理由は返さない。
 func (m *Manager) Available() (bool, string) {
-	if m.client == nil {
-		return false, "レンタルAIは現在準備中です（管理者がAPIキーを設定すると有効になります）"
-	}
-	if m.budget.DailyCap() <= 0 {
-		return false, "レンタルAIは現在停止中です"
-	}
-	if reason := m.budget.StopReason(); reason != "" {
-		return false, reason
-	}
-	m.mu.Lock()
-	full := len(m.workers) >= maxWorkers
-	m.mu.Unlock()
-	if full {
-		return false, "レンタルAIの同時利用枠が一杯です。空くまでお待ちください"
-	}
-	return true, ""
+	ok, reason, _, _ := m.Capacity()
+	return ok, reason
 }
 
-// AvailableSlots はルーム作成時にまとめて確保できる残り席数を返す。
-func (m *Manager) AvailableSlots() int {
-	if ok, _ := m.Available(); !ok {
-		return 0
+// Capacity は停止中と満席を区別し、同一時点の残数を返す。
+func (m *Manager) Capacity() (bool, string, int, bool) {
+	if m.client == nil {
+		return false, "レンタルAIは現在準備中です（管理者がAPIキーを設定すると有効になります）", 0, false
+	}
+	if m.budget.DailyCap() <= 0 {
+		return false, "レンタルAIは現在停止中です", 0, false
+	}
+	if reason := m.budget.StopReason(); reason != "" {
+		return false, reason, 0, false
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return maxWorkers - len(m.workers)
+	slots := maxWorkers - len(m.workers)
+	m.mu.Unlock()
+	if slots <= 0 {
+		return false, "レンタルAIの同時利用枠が一杯です。空くまでお待ちください", 0, true
+	}
+	return true, "", slots, false
+}
+
+func (m *Manager) AvailableSlots() int {
+	_, _, slots, _ := m.Capacity()
+	return slots
 }
 
 // Attach は席へ内部ワーカーを接続する。接続の成否はonStateで非同期に報告する。

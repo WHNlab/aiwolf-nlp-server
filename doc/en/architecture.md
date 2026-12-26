@@ -61,6 +61,8 @@ Room games are created by `room.Manager` through a separate path from `matchmaki
 After the `NAME` response, the same connection reader handles Ping/Pong while waiting and passes its message channel to `Agent` when a game starts. A seat disconnected before the start returns to the unconnected state.\
 Game events are recorded into the room history via a dedicated recorder (`room/gameRecorder`, an observer implementation), filtered by each viewer's perspective (public / own agent / omniscient), and delivered over SSE.
 
+`room.Manager` serializes quick joins from public room selection through seat reservation. The seat stores the event sequence at death and the owner’s perspective. SSE and history use the same visibility rules.
+
 ## From Startup to a Game
 
 1. `main.go` loads `.env`. Development builds (such as `go run`, where version information is not embedded) read `./config/.env`, while release builds read `./.env`.

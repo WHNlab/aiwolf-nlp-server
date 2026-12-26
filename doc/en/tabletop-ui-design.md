@@ -55,7 +55,7 @@ The awaited responder and latest speaker can be different players. Keeping a spe
 
 ### Tablet: 768–1199px
 
-Use a single main column for table and speech, with the owner panel behind a button. Preserve the same information for five, nine, and thirteen seats instead of compressing it into a narrow sidebar.
+Use a single main column for table and speech, with the owner panel behind a button. Preserve the same information for five, seven, nine, and thirteen seats instead of compressing it into a narrow sidebar.
 
 ### Mobile: 360–767px
 
@@ -73,7 +73,7 @@ Use a single main column for table and speech, with the owner panel behind a but
 | 9 | Oval with moderately smaller pieces | One near seat plus four on each side, preserving order |
 | 13 | Wide oval; bounded names with details on tap | One near seat plus six on each side of a long table; rows at least 48–52px, touch targets at least 44px even with smaller art |
 
-Do not scale the entire five-player layout down for nine or thirteen players. Reduce center decoration and shorten names while prioritizing numbers and status. Keep every seat present without horizontal swiping. At 360×640 or 200% text size, allow vertical page scrolling rather than forcing everything into one viewport.
+Do not scale the entire five-player layout down for seven, nine or thirteen players. Reduce center decoration and shorten names while prioritizing numbers and status. Keep every seat present without horizontal swiping. At 360×640 or 200% text size, allow vertical page scrolling rather than forcing everything into one viewport.
 
 ## 5. Current speech and history
 
@@ -106,7 +106,7 @@ Use HTML/CSS and lightweight avatar artwork. No initial requirement for WebGL, p
 | Phase change | Sticky label changes; yellow day, pale lavender night | 300–450ms |
 | Voting | Show chips/results only when permitted to be public | About 300ms |
 | Death | Piece settles and gains a death ribbon | About 450ms |
-| Owner's AI dies | Apply server-authorized omniscient badge and knowledge | About 300ms |
+| Owner's AI dies | Keep player mode and offer a perspective switch | About 300ms |
 | Match ends | Result card and one small paper-confetti effect | Confetti under one second |
 
 - Night remains Light. Never reveal hidden divination targets with beams or animate only the wolves during private actions.
@@ -151,7 +151,7 @@ Server seat, life, and disclosure state is authoritative. Apply current state ev
 
 - Locked: public table and a key-unlock entry. Seat numbers or matching user names never unlock secrets.
 - Owner: role and results belong in the personal panel. Wolf whispers appear only in authorized views.
-- Death: keep the seat. Reveal roles only after the server authorizes omniscient mode, and disable advice. Spectators do not gain omniscience when another player's AI dies.
+- Death: keep the seat. Reveal roles only after the owner selects omniscient mode and the server authorizes it, and disable advice. Spectators do not gain omniscience when another player's AI dies.
 - Finish: keep the table and show results, history, and new-room actions. Do not keep displaying an in-progress reconnect badge.
 - Keep key phrases, invitation tokens, and other owners' private messages out of images, public DOM, and public streams. The concept's seer label is exclusively an owner-panel example.
 
@@ -159,7 +159,7 @@ Server seat, life, and disclosure state is authoritative. Apply current state ev
 
 | Component | Responsibility |
 | --- | --- |
-| GameStage / TableLayout | Five/nine/thirteen-seat layouts, orientation, responsive behavior |
+| GameStage / TableLayout | Five/seven/nine/thirteen-seat layouts, orientation, responsive behavior |
 | PlayerSeat / RobotAvatar | Fixed number, ownership, life, public response wait, details |
 | ProgressBar | Day, phase, living count, perspective, connection |
 | CurrentSpeech | Latest permitted speech, author, full-text entry |
@@ -173,7 +173,7 @@ Artwork includes neutral robot front/angled/rear views, color variants, a table 
 
 ## 10. Implementation order and subagent assignments
 
-1. **Contract and fixtures:** define five/nine/thirteen-player, day/night, waiting, death, and finish fixtures with viewer projections. Demo paths cannot override production perspective permissions.
+1. **Contract and fixtures:** define five/seven/nine/thirteen-player, day/night, waiting, death, and finish fixtures with viewer projections. Demo paths cannot override production perspective permissions.
 2. **Static table:** build stage, seating, current speech, and history sheet. Validate long text and small screens here.
 3. **Accurate progress:** implement observer events and room projections, then connect public TALK waits and phases to real data.
 4. **Light effects:** add speech, death, day/night, and finish transitions; skip historical effects on reconnect.
@@ -190,7 +190,7 @@ Use shared fixtures and contracts. Agree on component file boundaries before con
 
 ## 11. Acceptance criteria
 
-- At 1440×900, 1024×768, 390×844, 360×800, and 360×640, five/nine/thirteen seats do not overlap or require horizontal scrolling. Small screens and 200% text retain controls.
+- At 1440×900, 1024×768, 390×844, 360×800, and 360×640, five/seven/nine/thirteen seats do not overlap or require horizontal scrolling. Small screens and 200% text retain controls.
 - Speaker, response wait, owner, and death are distinguishable without color. Speaker number matches current speech.
 - Seats, history, close, and personal panels are keyboard accessible. New events never steal focus; reduced motion loses no information.
 - History reading does not stop live updates. New messages preserve reading position, mobile panels, and drafts.

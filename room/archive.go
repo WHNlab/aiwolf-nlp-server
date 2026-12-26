@@ -31,6 +31,7 @@ type replayFile struct {
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`
 	Public     bool           `json:"public"`
+	Mode       string         `json:"mode,omitempty"`
 	AgentCnt   int            `json:"agent_count"`
 	Status     Status         `json:"status"`
 	WinSide    string         `json:"win_side"`
@@ -52,6 +53,7 @@ type replaySummary struct {
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`
 	Public     bool           `json:"public"`
+	Mode       string         `json:"mode,omitempty"`
 	AgentCnt   int            `json:"agent_count"`
 	Status     Status         `json:"status"`
 	WinSide    string         `json:"win_side"`
@@ -114,7 +116,7 @@ func (m *Manager) InitArchive() error {
 			ID: saved.ID, Name: saved.Name, Public: saved.Public, AgentCnt: saved.AgentCnt,
 			Status: saved.Status, WinSide: saved.WinSide, AbortMsg: saved.AbortMsg,
 			day: saved.Day, createdAt: saved.CreatedAt, finishedAt: saved.FinishedAt,
-			archived: true, archivedRoles: saved.Roles, Members: map[string]*Member{},
+			archived: true, archivedMode: saved.Mode, archivedRoles: saved.Roles, Members: map[string]*Member{},
 			Events: []*Event{}, subs: map[int]*subscriber{},
 			phase: model.PublicPhaseFinished,
 			seq:   saved.Seq, eventsLazy: true, manager: m,
@@ -194,7 +196,7 @@ func (m *Manager) saveReplay(r *Room) error {
 	r.mu.Lock()
 	r.ensureEventsLocked()
 	saved := replayFile{
-		Version: 1, ID: r.ID, Name: r.Name, Public: r.Public,
+		Version: 1, Mode: r.modeName(), ID: r.ID, Name: r.Name, Public: r.Public,
 		AgentCnt: r.AgentCnt, Status: r.Status, WinSide: r.WinSide, AbortMsg: r.AbortMsg,
 		Day: r.day, CreatedAt: r.createdAt, FinishedAt: r.finishedAt,
 		Roles: r.roleMap(), Seats: make([]replaySeat, 0, len(r.Seats)),
