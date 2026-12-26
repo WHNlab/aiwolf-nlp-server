@@ -41,7 +41,8 @@ def configuration():
     run(*tunnel, "validate")
     for url, service in [(WEB + "/", LOCAL_WEB), (WEB + "/mcp", LOCAL_WEB),
                          (WEB + "/agent/v1/wait", LOCAL_WEB), (WS + "/ws?room_id=TEST", LOCAL_WS),
-                         (WS + "/api/v1/healthz", LOCAL_WS), (WS + "/api/v1/games", "http_status:404")]:
+                         (WS + "/api/v1/healthz", LOCAL_WS), (WS + "/api/v1/readyz", LOCAL_WS),
+                         (WS + "/api/v1/games", "http_status:404")]:
         if f"service: {service}" not in run(*tunnel, "rule", url):
             raise ValueError(f"転送先が一致しません {url}")
     print("OK  cloudflared ingress")
@@ -49,15 +50,32 @@ def configuration():
 
 def health(web, ws):
     failed = False
-    for origin in (web, ws):
+    for origin, path, status in [(web, "healthz", "ok"), (ws, "healthz", "ok"), (ws, "readyz", "ready")]:
+        url = f"{origin}/api/v1/{path}"
         try:
-            with urllib.request.urlopen(origin + "/api/v1/healthz", timeout=10) as response:
-                if response.status != 200 or json.load(response).get("status") != "ok":
+            with urllib.request.urlopen(url, timeout=10) as response:
+                result = json.load(response)
+                if response.status != 200 or not isinstance(result, dict) or result.get("status") != status:
                     raise ValueError("応答が不正です")
-            print(f"OK  {origin}")
+            print(f"OK  {url}")
         except (OSError, ValueError) as exc:
-            print(f"NG  {origin}  {exc}", file=sys.stderr)
+            print(f"NG  {url}  {exc}", file=sys.stderr)
             failed = True
+    # ルームやセッションを作らずに、Host の転送と MCP の経路を確認する。
+    url = web + "/mcp"
+    req = urllib.request.Request(url, data=b'{"jsonrpc":"2.0","method":"tools/list","id":1}', headers={
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+        "Origin": WEB, "Host": WEB.removeprefix("https://"),
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=10) as response:
+            names = {tool["name"] for tool in json.load(response)["result"]["tools"]}
+            if not {"join_game", "get_state", "wait_for_action", "act", "get_stats"} <= names:
+                raise ValueError("必要なツールがありません")
+        print(f"OK  {url}")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        print(f"NG  {url}  {exc}", file=sys.stderr)
+        failed = True
     return not failed
 
 

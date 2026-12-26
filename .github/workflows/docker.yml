@@ -32,14 +32,21 @@ jobs:
             type=ref,event=branch
             type=ref,event=pr
             type=semver,pattern={{version}}
-      # PR/ブランチではビルド可否の検証のみ。タグ時はバイナリと同じldflagsでGHCRへpushする。
+      # タグ以外では同じイメージを起動し、本番構成で対戦と永続化まで確認する。
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
           push: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          tags: ${{ steps.meta.outputs.tags }}
+          load: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          tags: |
+            ${{ steps.meta.outputs.tags }}
+            ${{ !startsWith(github.ref, 'refs/tags/v') && 'aiwolf-nlp-server:local' || '' }}
           build-args: |
             VERSION=${{ github.ref_name }}
             REVISION=${{ github.sha }}
             BUILD=${{ github.ref_name }}
+      - name: Test production Compose with five MCP players
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        timeout-minutes: 5
+        run: python3 test/production_smoke.py

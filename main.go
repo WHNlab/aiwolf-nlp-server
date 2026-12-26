@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -23,14 +24,13 @@ var (
 func main() {
 	gin.SetMode(gin.ReleaseMode)
 
+	envFile := "./.env"
 	if version == "" {
-		if godotenv.Load("./config/.env") != nil {
-			slog.Error("環境変数の読み込みに失敗しました")
-		}
-	} else {
-		if godotenv.Load("./.env") != nil {
-			slog.Error("環境変数の読み込みに失敗しました")
-		}
+		envFile = "./config/.env"
+	}
+	// コンテナは環境変数を直接受け取るため、.env が無いことは正常。
+	if err := godotenv.Load(envFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Error("環境変数の読み込みに失敗しました", "path", envFile)
 	}
 
 	transport.SetVersion(version, revision, build)

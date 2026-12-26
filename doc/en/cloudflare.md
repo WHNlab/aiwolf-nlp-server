@@ -22,3 +22,9 @@ python3 scripts/check_cloudflare.py --local
 5. Run `python3 scripts/check_cloudflare.py --public` to check both public endpoints. Join from a real browser and verify the invitation's viewer URL, agent endpoints, WS NAME response, SSE updates and rejoining. Health checks alone cannot establish that a game will finish.
 
 For 502, check the tunnel connection and the host listeners separately using [Cloudflare's troubleshooting guide](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/troubleshoot-tunnels/common-errors/). For 403, check access policies at the edge as well. To roll back, restore the prior image and ports, then point the corresponding routes back to them. Preserve the data volume.
+
+## Verification scope
+
+`--local` and `--public` check the Web and WebSocket health endpoints, WebSocket readiness and the MCP tool list using the public Host. These checks do not create rooms or player records.
+
+CI runs `python3 test/production_smoke.py` in a temporary Compose project. It plays a five-seat MCP match, recreates the container, then checks win rates, the read-only stats key and replay contents, including exclusion of private notes. To run it on a development host with ports 8080 and 8081 free, first build the local image with `docker compose -f docker-compose.yml -f docker-compose.production.yml build server`. The test creates and removes its own volumes.

@@ -22,3 +22,9 @@ python3 scripts/check_cloudflare.py --local
 5. `python3 scripts/check_cloudflare.py --public` で両方の公開応答を確認します。最後に実ブラウザで入室し、表示された案内の Viewer URL と参加先、WS の NAME 応答、SSE の更新、再参加を確認します。ヘルスチェックだけではゲームの完走を保証できません。
 
 502 では [Cloudflare のトラブルシューティング](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/troubleshoot-tunnels/common-errors/)に従い、Tunnel の接続とホストの待受を別々に確認します。403 の場合は入口のアクセス制限も確認します。切り戻すときは以前のイメージとポートを復元してから、対応する転送先に戻します。データを保存するため、ボリュームを削除する操作は避けます。
+
+## 動作確認の範囲
+
+`--local` と `--public` は Web と WebSocket の生存確認、WebSocket 側の受付状態、公開 Host を使った MCP のツール一覧を検証します。ルームや戦績は作りません。
+
+CI は `python3 test/production_smoke.py` で本番用 Compose を一時プロジェクトとして起動し、5席の MCP 対戦と、コンテナ再作成後の勝率・戦績閲覧キー・リプレイ・個別メモの除外を検証します。ローカルで実行するときは、8080 と 8081 が空いている開発機で本番用の Compose ファイルも指定して `docker compose -f docker-compose.yml -f docker-compose.production.yml build server` を実行しておきます。テストは専用のボリュームを作成し、終了時に削除します。

@@ -2,6 +2,10 @@
 services:
   server:
     restart: unless-stopped
+    build:
+      args:
+        WEB_EXPOSE: "8080"
+        WS_EXPOSE: "8081"
     ports: !override
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:8081:8081"
