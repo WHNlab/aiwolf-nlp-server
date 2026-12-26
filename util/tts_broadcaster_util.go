@@ -1,17 +1,24 @@
 package util
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"time"
 
 	"golang.org/x/exp/slog"
 )
 
-func executeCommand(name string, arg ...string) ([]byte, error) {
-	cmd := exec.Command(name, arg...)
+// 打ち切り後も子プロセスがパイプを握り続けると Output が戻らないため、待ち時間を区切る。
+const commandWaitDelay = time.Second
+
+func executeCommand(ctx context.Context, name string, arg ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, arg...)
+	cmd.WaitDelay = commandWaitDelay
 	out, err := cmd.Output()
 	if err != nil {
 		slog.Error("コマンドの実行に失敗しました", "name", name, "arg", arg, "error", err)
@@ -35,7 +42,7 @@ type ConvertWavToSegmentParams struct {
 	BaseName        string
 }
 
-func ConvertWavToSegment(params ConvertWavToSegmentParams) ([]string, error) {
+func ConvertWavToSegment(ctx context.Context, params ConvertWavToSegmentParams) ([]string, error) {
 	tempFile, err := os.CreateTemp(params.TempDir, params.BaseName+"*.wav")
 	if err != nil {
 		return nil, err
@@ -49,7 +56,7 @@ func ConvertWavToSegment(params ConvertWavToSegmentParams) ([]string, error) {
 	}
 	tempFile.Close()
 
-	duration, err := GetDuration(params.FfprobePath, params.DurationArgs, tempPath)
+	duration, err := GetDuration(ctx, params.FfprobePath, params.DurationArgs, tempPath)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +68,7 @@ func ConvertWavToSegment(params ConvertWavToSegmentParams) ([]string, error) {
 		args = append(args, params.ConvertArgs...)
 		args = append(args, segmentPath)
 
-		if _, err := executeCommand(params.FfmpegPath, args...); err != nil {
+		if _, err := executeCommand(ctx, params.FfmpegPath, args...); err != nil {
 			slog.Error("音声ファイルの変換に失敗しました", "error", err)
 			return nil, err
 		}
@@ -80,7 +87,7 @@ func ConvertWavToSegment(params ConvertWavToSegmentParams) ([]string, error) {
 	convertArgs = append(convertArgs, params.PreConvertArgs...)
 	convertArgs = append(convertArgs, aacPath)
 
-	if _, err := executeCommand(params.FfmpegPath, convertArgs...); err != nil {
+	if _, err := executeCommand(ctx, params.FfmpegPath, convertArgs...); err != nil {
 		slog.Error("音声ファイルの事前変換に失敗しました", "error", err)
 		return nil, err
 	}
@@ -100,7 +107,7 @@ func ConvertWavToSegment(params ConvertWavToSegmentParams) ([]string, error) {
 		splitArgs := []string{"-i", aacPath, "-ss", fmt.Sprintf("%f", startTime), "-t", fmt.Sprintf("%f", segmentDuration)}
 		splitArgs = append(splitArgs, params.SplitArgs...)
 		splitArgs = append(splitArgs, segmentPath)
-		if _, err := executeCommand(params.FfmpegPath, splitArgs...); err != nil {
+		if _, err := executeCommand(ctx, params.FfmpegPath, splitArgs...); err != nil {
 			slog.Error("音声ファイルの分割に失敗しました", "error", err)
 			return nil, err
 		}
@@ -110,13 +117,14 @@ func ConvertWavToSegment(params ConvertWavToSegmentParams) ([]string, error) {
 	return segmentNames, nil
 }
 
-func GetDuration(ffprobePath string, args []string, targetPath string) (float64, error) {
+func GetDuration(ctx context.Context, ffprobePath string, args []string, targetPath string) (float64, error) {
 	if _, err := os.Stat(targetPath); os.IsNotExist(err) {
 		return 0, err
 	}
-	args = append(args, targetPath)
+	// 設定のスライスは複数ゲームで共有するため、複製してから追加する。
+	args = append(slices.Clone(args), targetPath)
 
-	out, err := executeCommand(ffprobePath, args...)
+	out, err := executeCommand(ctx, ffprobePath, args...)
 	if err != nil {
 		return 0, err
 	}

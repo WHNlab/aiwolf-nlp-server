@@ -154,6 +154,16 @@ The total number of roles should match the sum of all the keys.
 Any item can be defined by adding it to `profile_encoding`.
 
 
+## Common Rules for Log Filenames
+
+The `filename` of `json_logger`, `game_logger`, and `realtime_broadcaster` is turned into the actual filename as follows.
+
+- In the values substituted for `{game_id}`, `{timestamp}`, and `{teams}`, `/`, `\`, control characters, and `..` are replaced with `_`. If the name would point outside the output directory, the game ID is used as the filename.
+- Mainly the team-name part is truncated so that the filename, including the extension, fits within 255 bytes.
+- An existing file of the same name is not overwritten; `_{game_id}` is appended instead. The distributed configuration files include `{game_id}` in `filename`.
+
+If saving a JSON log or game log fails, the game ID and path are written to the error log. At the end of a game the save is retried, then the data is moved to the OS temporary directory (`aiwolf-log-recovery-*`) and that location is written to the error log. If that also fails, the content itself is written to the error log. The final save of the real-time broadcast log behaves the same way.
+
 ## json_logger (JSON Logger Settings)
 
 - `enable`: Whether to enable output of JSON logs.
@@ -171,6 +181,8 @@ Any item can be defined by adding it to `profile_encoding`.
 > [!NOTE]
 > The json_logger records communication between the server and agents in JSON format, while the game_logger records the progress of the game.\
 > The game_logger is compatible with the traditional game server ([aiwolfdial/AIWolfNLPServer](https://github.com/aiwolfdial/AIWolfNLPServer)). The logs to be submitted during the preliminaries are the game_logger logs.
+
+A game log has one record per line with comma-separated columns (no quoting). To keep rows and columns intact, in values such as utterances and names an ASCII comma `,` is recorded as a full-width comma `，`, and control characters including line breaks (CR/LF, U+2028, U+2029) are recorded as spaces.
 
 ## realtime_broadcaster (Real-Time Broadcaster Settings)
 
@@ -196,15 +208,19 @@ We recommend using the Docker image provided by VOICEVOX.\
 
 During the game server's operation, the VOICEVOX server must always be running.
 
+Only daytime talk (`talk`) and the game start/end announcements are voiced. `/tts` can be listened to while a game is in progress, so whispers are not voiced.
+
+Utterances are put into a per-game queue (up to 256 entries) and synthesized one at a time in order. The game does not wait for synthesis or playback, so the stream may lag behind the game. Utterances arriving while the queue is full are not voiced and a warning is logged. Utterances remaining at the end of a game are synthesized before the worker exits, but are discarded if the server is stopped.
+
 - `enable`: Whether to enable the TTS broadcaster.
-- `async`: Whether to enable asynchronous processing for generation.
+- `async`: Kept for compatibility; the value is not used. Speech synthesis always runs asynchronously from the game.
 - `target_duration`: The length of one segment.
 - `segment_dir`: The directory for outputting segments.
   Please be aware that all files in this directory will be made public.
 - `temp_dir`: The directory for temporary files.
   If left blank, the OS-dependent temporary directory will be used.
 - `host`: The hostname of the VOICEVOX server.
-- `timeout`: The timeout duration for VOICEVOX generation.
+- `timeout`: Timeout per utterance, applied separately to VOICEVOX generation and to the ffmpeg/ffprobe conversion.
 - `ffmpeg_path`: The path to ffmpeg.
 - `ffprobe_path`: The path to ffprobe.
 - `convert_args`: Arguments for generating a segment if the generated audio doesn't meet the segment length.
