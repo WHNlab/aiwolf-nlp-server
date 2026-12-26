@@ -16,7 +16,8 @@ PROJECT = "aiwolf-smoke-" + uuid.uuid4().hex
 
 def compose(*args, capture=False):
     # 開発用の秘密や運用中のプロジェクト名を引き継がず、用意したイメージだけを使う。
-    env = dict(os.environ, AIWOLF_CLOUDFLARED_IPS="", OPENAI_API_KEY="", SECRET_KEY="", AIWOLF_RENTAL_DAILY_USD="0",
+    env = dict(os.environ, AIWOLF_ORIGIN_WEB_PORT="8080", AIWOLF_ORIGIN_WS_PORT="8081",
+               AIWOLF_CLOUDFLARED_IPS="", OPENAI_API_KEY="", SECRET_KEY="", AIWOLF_RENTAL_DAILY_USD="0",
                AIWOLF_RENTAL_MATCH_USD="", PUBLIC_WEB_URL=ORIGIN,
                PUBLIC_WS_URL="wss://zinro-ws.nyaolab.com/ws")
     return subprocess.run(["docker", "compose", "-p", PROJECT, "--env-file", os.devnull,

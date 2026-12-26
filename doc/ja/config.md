@@ -13,6 +13,7 @@
 - `AIWOLF_DATA_DIR`: レンタルAIの利用量などの保存先（既定 `data`、Docker イメージでは `/data`）
 - `AIWOLF_REPLAY_DIR`: 対戦記録の保存先（既定 `data/room-replays`、Docker イメージでは `/data/room-replays`）
 - `AIWOLF_CLOUDFLARED_IPS`: [Cloudflare Tunnel](cloudflare.md) 専用の信頼する直前の転送元 IP。カンマ区切りで指定し、既定は空。HTTPS の公開 Web URL と一致するホストの回数制限にだけ使います。
+- `AIWOLF_ORIGIN_WEB_PORT` と `AIWOLF_ORIGIN_WS_PORT` は本番用 Compose 専用です。リポジトリ直下の `.env` で、ホストのループバックに割り当てるポート（既定は順に8080、8081）を変更できます。公開 URL とコンテナ内のポートは変わりません。
 
 ### 設定の上書き
 

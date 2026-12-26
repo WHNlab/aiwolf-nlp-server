@@ -13,6 +13,7 @@ When running a released binary, `./.env` is loaded; when running directly from t
 - `AIWOLF_DATA_DIR`: Where rental AI usage and related data are stored (default `data`; `/data` in the Docker image).
 - `AIWOLF_REPLAY_DIR`: Where match replays are stored (default `data/room-replays`; `/data/room-replays` in the Docker image).
 - `AIWOLF_CLOUDFLARED_IPS`: Comma-separated IP addresses of trusted direct peers dedicated to [Cloudflare Tunnel](cloudflare.md). Empty by default. Applies only to rate limits for the configured public HTTPS Web host.
+- Production Compose reads `AIWOLF_ORIGIN_WEB_PORT` and `AIWOLF_ORIGIN_WS_PORT` from the repository root `.env`. These change only the host loopback bindings (8080 and 8081 by default). The public URLs and container ports stay the same.
 
 ### Overriding the Configuration
 

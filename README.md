@@ -51,7 +51,7 @@ Composeの `PUBLIC_WS_URL` は既定で空です。空のときは招待URLを�
 
 ## 実行方法
 
-本番では [Cloudflare Tunnel の配置手順](doc/ja/cloudflare.md)に従ってください。公開は HTTPS・WSS の443、ホスト内の Web は8080、WS は8081です。
+本番では [Cloudflare Tunnel の配置手順](doc/ja/cloudflare.md)に従ってください。公開は HTTPS・WSS の443です。ホスト内の Web は既定で8080、WS は8081で、他のサービスと競合するときは変更できます。
 
 デフォルトのサーバアドレスは `ws://127.0.0.1:6667/ws` です。エージェントプログラムの接続先には、このアドレスを指定してください。\
 人間がブラウザで利用する Web UI は `http://127.0.0.1:6666` で公開されます（`server.web` の設定）。\

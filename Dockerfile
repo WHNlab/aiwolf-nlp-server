@@ -27,8 +27,8 @@ COPY --from=build /out/aiwolf-nlp-server /aiwolf-nlp-server
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=build --chown=65532:65532 /out/log /log
 COPY --from=build --chown=65532:65532 /out/cache /cache
-# 既定の設定を同梱して単体で起動できるようにする。/config をマウントすれば上書き可能。
-COPY --from=build /src/config/*.yml /config/
+# チェックアウト時の umask にかかわらず、非 root ユーザーが同梱の設定を読めるようにする。
+COPY --from=build --chmod=0444 /src/config/*.yml /config/
 
 # 既定の待ち受けはループバックのため、コンテナ外から接続できるようにし、記録は用意済みの /data へ保存する。
 ENV HOST=0.0.0.0 \
