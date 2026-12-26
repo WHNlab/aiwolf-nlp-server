@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -64,10 +65,16 @@ func NewAgent(idx int, role Role, conn Connection) *Agent {
 }
 
 func NewAgentWithProfile(idx int, role Role, conn Connection, profile Profile, encoding map[string]string) *Agent {
+	// マップ走査順だと説明文の項目順が実行ごとに変わるため、キーをソートして組み立てる
+	keys := make([]string, 0, len(encoding))
+	for key := range encoding {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
 	var builder strings.Builder
-	for key, value := range encoding {
+	for _, key := range keys {
 		if val, ok := profile.Arguments[key]; ok {
-			builder.WriteString(fmt.Sprintf("%s: %s\n", value, val))
+			builder.WriteString(fmt.Sprintf("%s: %s\n", encoding[key], val))
 		}
 	}
 	description := strings.TrimRight(builder.String(), "\n")

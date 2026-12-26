@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
+	"github.com/aiwolfdial/aiwolf-nlp-server/store"
 )
 
 func testMatchingConfig(outputPath string, teamCount, gameCount int) model.Config {
@@ -93,6 +94,122 @@ func TestNewMatchOptimizerAcceptsZeroRoleEquivalence(t *testing.T) {
 	}
 	if _, err := NewMatchOptimizer(testMatchingConfig(path, 5, 2)); err != nil {
 		t.Fatalf("0人役職の差分で拒否されました: %v", err)
+	}
+}
+
+// Issue #61: game_count が0以下、または team_count が役職数の合計未満の設定は拒否されること。
+func TestNewMatchOptimizerRejectsInvalidMatchingConfig(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := NewMatchOptimizer(testMatchingConfig(filepath.Join(dir, "a.json"), 5, 0)); err == nil {
+		t.Fatal("game_count=0 で起動エラーが返りませんでした")
+	}
+	// team_count=4 は役職数の合計5を下回る
+	if _, err := NewMatchOptimizer(testMatchingConfig(filepath.Join(dir, "b.json"), 4, 2)); err == nil {
+		t.Fatal("team_count不足で起動エラーが返りませんでした")
+	}
+	if _, err := NewMatchOptimizerFromConfig(testMatchingConfig(filepath.Join(dir, "c.json"), 4, 2)); err == nil {
+		t.Fatal("FromConfigでもteam_count不足で起動エラーが返りませんでした")
+	}
+}
+
+// Issue #61: 空の対戦表が保存された履歴は読み込みを拒否すること。
+func TestNewMatchOptimizerRejectsEmptyStoredMatches(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mo.json")
+	data := `{
+		"infinite_loop": false,
+		"team_count": 5,
+		"game_count": 2,
+		"role_num_map": {"VILLAGER": 3, "SEER": 1, "WEREWOLF": 1},
+		"idx_team_map": {},
+		"scheduled_matches": [],
+		"ended_matches": []
+	}`
+	if err := os.WriteFile(path, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewMatchOptimizer(testMatchingConfig(path, 5, 2)); err == nil {
+		t.Fatal("空の対戦表を読み込んでしまいました")
+	}
+}
+
+// Issue #61: 縮約で予定が減った履歴は、件数が game_count と違っても読み込めること。
+func TestNewMatchOptimizerAcceptsReducedMatches(t *testing.T) {
+	cfg := testMatchingConfig(filepath.Join(t.TempDir(), "mo.json"), 5, 3)
+	mo, err := NewMatchOptimizer(cfg)
+	if err != nil {
+		t.Fatalf("初期作成に失敗しました: %v", err)
+	}
+	mo.ScheduledMatches = mo.ScheduledMatches[:1]
+	if err := mo.save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := NewMatchOptimizer(cfg)
+	if err != nil {
+		t.Fatalf("縮約済みの履歴が拒否されました: %v", err)
+	}
+	if len(loaded.ScheduledMatches) != 1 {
+		t.Fatalf("予定の件数が変わっています: %d", len(loaded.ScheduledMatches))
+	}
+}
+
+// Issue #61: game_count件に満たない解は採用しないこと。
+func TestAppendLockedRejectsShortSolutions(t *testing.T) {
+	mo := &MatchOptimizer{
+		store:            store.NewFileMatchOptimizerStore(filepath.Join(t.TempDir(), "mo.json")),
+		TeamCount:        3,
+		GameCount:        5,
+		RoleNumMap:       map[model.Role]int{model.R_VILLAGER: 5},
+		IdxTeamMap:       map[int]string{},
+		ScheduledMatches: []model.MatchWeight{},
+	}
+	// team_count=3 < 役職数5 のため game_count 件の対戦表は生成できない
+	if err := mo.appendLocked(); err == nil {
+		t.Fatal("役職数が不足しているのに対戦表が採用されました")
+	}
+	if len(mo.ScheduledMatches) != 0 {
+		t.Fatal("要件を満たさない解が採用されました")
+	}
+}
+
+// Issue #92: 失敗して戻った対戦は重み0となり、未実施の対戦より後に選ばれること。
+func TestFailedMatchIsSelectedAfterUnplayed(t *testing.T) {
+	srv, srvCh := newWSServer(t)
+	mo := newOptimizerWithMatches(t, []model.MatchWeight{
+		model.NewMatchWeight(map[model.Role][]int{model.R_VILLAGER: {0}}),
+		model.NewMatchWeight(map[model.Role][]int{model.R_VILLAGER: {1}}),
+	})
+	mo.IdxTeamMap[0] = "teamA"
+	mo.IdxTeamMap[1] = "teamB"
+
+	wr := &WaitingRoom{agentCount: 5}
+	connA, _ := newTestConnection(t, srv, srvCh, "a1", false)
+	connB, _ := newTestConnection(t, srv, srvCh, "b1", false)
+	wr.AddConnection("teamA", connA)
+	wr.AddConnection("teamB", connB)
+
+	firstID, _, err := mo.ReserveMatch(wr)
+	if err != nil {
+		t.Fatalf("1回目の予約に失敗しました: %v", err)
+	}
+	mo.SetMatchFailureByID(firstID)
+	var otherID string
+	for _, m := range mo.ScheduledMatches {
+		if m.ID != firstID {
+			otherID = m.ID
+		}
+	}
+
+	connA2, _ := newTestConnection(t, srv, srvCh, "a2", false)
+	connB2, _ := newTestConnection(t, srv, srvCh, "b2", false)
+	wr.AddConnection("teamA", connA2)
+	wr.AddConnection("teamB", connB2)
+
+	secondID, _, err := mo.ReserveMatch(wr)
+	if err != nil {
+		t.Fatalf("2回目の予約に失敗しました: %v", err)
+	}
+	if secondID != otherID {
+		t.Errorf("失敗した対戦より未実施の対戦が先に選ばれる必要があります: %s", secondID)
 	}
 }
 

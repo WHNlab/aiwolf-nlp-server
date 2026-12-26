@@ -258,6 +258,10 @@ func trimByRunes(text string, maxRunes int) string {
 }
 
 func trimByNonSpaceCount(text string, maxNonSpaceChars int) string {
+	// 0以下だとカウンタが閾値に届かず全文が返るため、ここでも空文字に潰す
+	if maxNonSpaceChars <= 0 {
+		return ""
+	}
 	runes := []rune(text)
 	nonSpaceCount := 0
 

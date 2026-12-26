@@ -37,8 +37,7 @@ func (s *CommunicationSession) runFreeform() {
 		turnMap[agent] = 0
 	}
 
-	listenErrs := make([]error, len(s.agents))
-	for i, agent := range s.agents {
+	for _, agent := range s.agents {
 		wg.Add(1)
 		go func(a *model.Agent) {
 			defer wg.Done()
@@ -46,10 +45,10 @@ func (s *CommunicationSession) runFreeform() {
 			// リスナーが死んでもctxのタイムアウトで消費側は必ず抜けられる。
 			defer func() {
 				if r := recover(); r != nil {
-					slog.Error("発言リスナーでpanicが発生しました", "id", s.game.id, "agent", a.String(), "panic", r, "stack", string(debug.Stack()))
+					slog.Error("発言リスナーでpanicが発生しました", "id", s.game.id, "agent", a.GameName, "panic", r, "stack", string(debug.Stack()))
 				}
 			}()
-			listenErrs[i] = s.listenForTalks(ctx, a, talkChannel)
+			s.listenForTalks(ctx, a, talkChannel)
 		}(agent)
 	}
 
@@ -65,6 +64,13 @@ func (s *CommunicationSession) runFreeform() {
 			}
 		}()
 		for {
+			// per_agent:0 や開始前の全員エラーでは最初の受信が来ないため、
+			// 待ちに入る前にも全員終了を評価する
+			if s.allAgentsDone() {
+				slog.Info("全エージェントの発言が終了したため、早期終了します", "id", s.game.id)
+				cancel()
+				return
+			}
 			select {
 			case submission := <-talkChannel:
 				mu.Lock()
@@ -93,21 +99,10 @@ func (s *CommunicationSession) runFreeform() {
 			case <-ctx.Done():
 				return
 			}
-			if s.allAgentsDone() {
-				slog.Info("全エージェントの発言が終了したため、早期終了します", "id", s.game.id)
-				cancel()
-				return
-			}
 		}
 	}()
 
 	wg.Wait()
-	// フェーズ終了と重なった接続エラーは消費側へ届かないことがあるため、ここで取りこぼしを拾う。
-	for i, err := range listenErrs {
-		if err != nil {
-			s.agents[i].HasError = true
-		}
-	}
 	slog.Info("グループチャット方式の通信を終了します", "id", s.game.id, "totalTalks", s.idx)
 
 	// フェーズ終了後、チャネルに残った未処理メッセージを破棄。

@@ -182,6 +182,88 @@ func TestListenForTalksDoesNotReadHasError(t *testing.T) {
 	}
 }
 
+// Issue #77: per_agent:0 では誰も発言できないため、最初の受信を待たずに早期終了すること。
+func TestFreeformEarlyExitWhenPerAgentZero(t *testing.T) {
+	srv, connCh := newFreeformTestServer(t)
+	_, a1 := dialFreeformAgent(t, srv, connCh, 1, "teamA")
+	_, a2 := dialFreeformAgent(t, srv, connCh, 2, "teamB")
+	agents := []*model.Agent{a1, a2}
+	g := newFreeformTestGame(agents, 30000)
+	duration := 30000
+	setting := &model.Setting{AgentCount: 2}
+	setting.Talk.Duration = &duration
+	setting.Talk.MaxCount.PerAgent = 0
+	setting.Talk.MaxCount.PerDay = 100
+	g.setting = model.NewSettingView(setting)
+
+	s := newCommunicationSession(g, model.R_TALK, agents)
+	done := make(chan struct{})
+	go func() {
+		s.runFreeform()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("per_agent:0 のフェーズが早期終了しませんでした")
+	}
+}
+
+// Issue #77: 残り文字数が0なら発言回数が残っていても早期終了すること。
+func TestFreeformEarlyExitWhenLengthExhausted(t *testing.T) {
+	srv, connCh := newFreeformTestServer(t)
+	_, a1 := dialFreeformAgent(t, srv, connCh, 1, "teamA")
+	_, a2 := dialFreeformAgent(t, srv, connCh, 2, "teamB")
+	agents := []*model.Agent{a1, a2}
+	g := newFreeformTestGame(agents, 30000)
+	duration := 30000
+	perAgentLength := 0
+	setting := &model.Setting{AgentCount: 2}
+	setting.Talk.Duration = &duration
+	setting.Talk.MaxCount.PerAgent = 5
+	setting.Talk.MaxCount.PerDay = 100
+	setting.Talk.MaxLength.PerAgent = &perAgentLength
+	g.setting = model.NewSettingView(setting)
+
+	s := newCommunicationSession(g, model.R_TALK, agents)
+	done := make(chan struct{})
+	go func() {
+		s.runFreeform()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("残り文字数0のフェーズが早期終了しませんでした")
+	}
+}
+
+// Issue #77: 全員が発言なしに切断した場合も早期終了すること。
+func TestFreeformEarlyExitWhenAllDisconnected(t *testing.T) {
+	srv, connCh := newFreeformTestServer(t)
+	c1, a1 := dialFreeformAgent(t, srv, connCh, 1, "teamA")
+	c2, a2 := dialFreeformAgent(t, srv, connCh, 2, "teamB")
+	agents := []*model.Agent{a1, a2}
+	s := newCommunicationSession(newFreeformTestGame(agents, 30000), model.R_TALK, agents)
+
+	done := make(chan struct{})
+	go func() {
+		s.runFreeform()
+		close(done)
+	}()
+	c1.UnderlyingConn().Close()
+	c2.UnderlyingConn().Close()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("全員切断後もフェーズが早期終了しませんでした")
+	}
+	if !a1.HasError || !a2.HasError {
+		t.Fatal("切断したエージェントの HasError が立っていません")
+	}
+}
+
 // 切断直前の発言が、切断通知より先に渡されること。
 func TestListenForTalksDeliversTalkBeforeDisconnect(t *testing.T) {
 	srv, connCh := newFreeformTestServer(t)

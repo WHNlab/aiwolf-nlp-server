@@ -83,6 +83,28 @@ func TestTrimLengthNonPositiveReturnsEmpty(t *testing.T) {
 	}
 }
 
+// issue#39: 空白を数えない切り詰めでも0以下の上限で空文字を返すこと。
+func TestTrimByNonSpaceCountBoundaries(t *testing.T) {
+	for _, n := range []int{0, -1, -100} {
+		if got := trimByNonSpaceCount("a b c", n); got != "" {
+			t.Errorf("上限%dでは空文字を返す必要があります: %q", n, got)
+		}
+	}
+	if got := trimByNonSpaceCount("a b c", 1); got != "a" {
+		t.Errorf("空白を除く1文字で切れる必要があります: %q", got)
+	}
+	if got := trimByNonSpaceCount("a b c", 3); got != "a b c" {
+		t.Errorf("空白を除く3文字までは保持する必要があります: %q", got)
+	}
+	// TrimLength経由でも同様に振る舞うこと
+	if got := TrimLength("a b c", 0, false, false); got != "" {
+		t.Errorf("count_spaces:falseでも空文字を返す必要があります: %q", got)
+	}
+	if got := TrimLength("a b c", 2, false, false); got != "a b" {
+		t.Errorf("count_spaces:falseで空白を除く2文字で切れる必要があります: %q", got)
+	}
+}
+
 // issue#13: 役職の割り当て位置が偏らないこと。
 // マップ走査順に任せると位置と役職に偏りが出るため、明示シャッフルを検証する。
 func TestCreateAgentsRoleDistributionIsUniform(t *testing.T) {

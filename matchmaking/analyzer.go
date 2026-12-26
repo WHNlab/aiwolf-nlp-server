@@ -71,52 +71,28 @@ func Analyzer(config model.Config) {
 		}
 
 		counts := make(map[string]map[model.Role]*Count)
+		unreadable := 0
 
 		for _, filePath := range filePaths {
-			file, err := os.Open(filePath)
-			if err != nil {
-				slog.Warn("ファイルの読み込みに失敗しました", "error", err)
-			}
-			defer file.Close()
-
-			teamsRole := make(map[string]model.Role)
-			errorTeams := []string{}
-			var winSide *model.Team
-
-			scanner := bufio.NewScanner(file)
-			for scanner.Scan() {
-				line := scanner.Text()
-				values := strings.Split(line, ",")
-				if (len(values) == 6 || len(values) == 7) && values[1] == "status" {
-					if values[0] == "0" {
-						team := strings.TrimRight(values[5], "1234567890")
-						role := model.RoleFromString(values[3])
-						teamsRole[team] = role
-					} else {
-						team := strings.TrimRight(values[5], "1234567890")
-						status := values[4]
-						if status == "" {
-							errorTeams = append(errorTeams, team)
-						}
-					}
-				}
-				if len(values) == 5 && values[1] == "result" {
-					side := model.TeamFromString(values[4])
-					winSide = &side
-				}
+			stats, ok := analyzeGameLogFile(filePath)
+			if !ok {
+				unreadable++
+				continue
 			}
 
-			if len(teamsRole) == 0 {
+			if len(stats.teamsRole) == 0 {
 				slog.Warn("役職が取得できませんでした", "file", filePath)
+				unreadable++
 				continue
 			}
 
-			if winSide == nil {
+			if stats.winSide == nil {
 				slog.Warn("結果が取得できませんでした", "file", filePath)
+				unreadable++
 				continue
 			}
 
-			for team, role := range teamsRole {
+			for team, role := range stats.teamsRole {
 				if _, exists := counts[team]; !exists {
 					counts[team] = make(map[model.Role]*Count)
 				}
@@ -124,24 +100,27 @@ func Analyzer(config model.Config) {
 					counts[team][role] = &Count{}
 				}
 
-				if slices.Contains(errorTeams, team) {
+				if slices.Contains(stats.errorTeams, team) {
 					counts[team][role].Error++
 				}
 
-				if *winSide == model.T_NONE {
+				if *stats.winSide == model.T_NONE {
 					counts[team][role].None++
 				} else {
 					counts[team][role].Succeed++
 
-					if *winSide == model.T_VILLAGER && role != model.R_WEREWOLF && role != model.R_POSSESSED {
+					if *stats.winSide == model.T_VILLAGER && role != model.R_WEREWOLF && role != model.R_POSSESSED {
 						counts[team][role].Win++
-					} else if *winSide == model.T_WEREWOLF && (role == model.R_WEREWOLF || role == model.R_POSSESSED) {
+					} else if *stats.winSide == model.T_WEREWOLF && (role == model.R_WEREWOLF || role == model.R_POSSESSED) {
 						counts[team][role].Win++
 					} else {
 						counts[team][role].Lose++
 					}
 				}
 			}
+		}
+		if unreadable > 0 {
+			slog.Info("集計できなかったログファイルがあります", "count", unreadable)
 		}
 
 		for team, roles := range counts {
@@ -157,6 +136,55 @@ func Analyzer(config model.Config) {
 			slog.Info("統計データを取得しました", "team", team, "win", global.Win, "lose", global.Lose, "error", global.Error, "none", global.None, "succeed", global.Succeed)
 		}
 	}
+}
+
+// gameLogStats はゲームログ1ファイル分の解析結果。
+type gameLogStats struct {
+	teamsRole  map[string]model.Role
+	errorTeams []string
+	winSide    *model.Team
+}
+
+// analyzeGameLogFile は1ファイル分のゲームログを解析する。
+// Open失敗や走査エラーのファイルは呼び出し元で集計しないよう ok=false を返す。
+func analyzeGameLogFile(filePath string) (gameLogStats, bool) {
+	stats := gameLogStats{teamsRole: make(map[string]model.Role)}
+	file, err := os.Open(filePath)
+	if err != nil {
+		slog.Warn("ファイルの読み込みに失敗しました", "file", filePath, "error", err)
+		return stats, false
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	// 発言を含む行が既定の64KB上限を超えることがあるため、バッファを広げる
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		values := strings.Split(line, ",")
+		if (len(values) == 6 || len(values) == 7) && values[1] == "status" {
+			if values[0] == "0" {
+				team := strings.TrimRight(values[5], "1234567890")
+				role := model.RoleFromString(values[3])
+				stats.teamsRole[team] = role
+			} else {
+				team := strings.TrimRight(values[5], "1234567890")
+				status := values[4]
+				if status == "" {
+					stats.errorTeams = append(stats.errorTeams, team)
+				}
+			}
+		}
+		if len(values) == 5 && values[1] == "result" {
+			side := model.TeamFromString(values[4])
+			stats.winSide = &side
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		slog.Warn("ファイルの走査に失敗しました", "file", filePath, "error", err)
+		return stats, false
+	}
+	return stats, true
 }
 
 func Reduction(src model.Config, dst model.Config) {

@@ -109,7 +109,7 @@ matching:
   is_optimize: false
   team_count: 5
   game_count: 5
-  output_path: ./log/match_optimizer.json
+  output_path: ./log/match_optimizer_default_5.json
   infinite_loop: false
 
 custom_profile:

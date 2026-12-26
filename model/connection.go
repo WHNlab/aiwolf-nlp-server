@@ -84,8 +84,8 @@ type Connection struct {
 	messages     chan AgentMessage
 	done         chan struct{}
 	ready        *atomic.Bool
-	errVal       *atomic.Value
 	keepalive    *keepaliveState
+	errVal       *atomic.Value
 }
 
 // keepaliveState は待機中のPing監視の状態。
@@ -159,8 +159,8 @@ func newConnection(conn *websocket.Conn, header *http.Header, webRoom bool) (*Co
 		messages:     make(chan AgentMessage, 100),
 		done:         make(chan struct{}),
 		ready:        &atomic.Bool{},
-		errVal:       &atomic.Value{},
 		keepalive:    &keepaliveState{stop: make(chan struct{})},
+		errVal:       &atomic.Value{},
 	}
 	// 待機中の半開き接続を検出するため、Pong期限つきで定期Pingを送る。
 	// 思考中はPongを返せない同期型エージェントがいるため、ゲーム開始時にこの監視は外す。

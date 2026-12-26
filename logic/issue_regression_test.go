@@ -481,3 +481,40 @@ func TestHistoryIsNotResentAfterResponseTimeout(t *testing.T) {
 		t.Errorf("送信済みの履歴は既読になる必要があります: %d", g.lastTalkIdxMap[agent])
 	}
 }
+
+// issue#40: 空の応答がOverに置換された後は、同じフェーズ内でそのエージェントに
+// 再度TALKが送られないこと。
+func TestTurnBasedDoesNotReaskAfterEmptyTalk(t *testing.T) {
+	srv, srvCh := newWSServer(t)
+	var mu sync.Mutex
+	talkCount := 0
+	a1, _ := newTestAgent(t, srv, srvCh, 1, "a1", model.R_VILLAGER, func(reqType string) (string, bool) {
+		if reqType == "TALK" {
+			mu.Lock()
+			talkCount++
+			mu.Unlock()
+			return "", true
+		}
+		return "", false
+	})
+	// もう1人は継続して発言するため、全員終了によるループ打ち切りにはならない
+	a2, _ := newTestAgent(t, srv, srvCh, 2, "a2", model.R_VILLAGER, func(reqType string) (string, bool) {
+		return "hi", reqType == "TALK"
+	})
+	agents := []*model.Agent{a1, a2}
+	g := newTestGame(agents, nil, nil, &trackingObserver{})
+	setting := &model.Setting{AgentCount: 2}
+	setting.Talk.MaxCount.PerAgent = 3
+	setting.Talk.MaxCount.PerDay = 3
+	g.setting = model.NewSettingView(setting)
+
+	s := newCommunicationSession(g, model.R_TALK, agents)
+	s.runTurnBased()
+	s.cleanup()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if talkCount != 1 {
+		t.Errorf("空応答でOverになったエージェントへのTALKは1回だけのはずです: %d", talkCount)
+	}
+}
