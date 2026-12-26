@@ -14,6 +14,12 @@ export function patchRegions(regions, next, isBusy = () => false) {
 // URLに付いたクエリや余分なフラグメントを、友達に渡すリンクへ持ち込まない。
 export const roomUrl = (id, base = location.origin) => new URL('/#/rooms/' + encodeURIComponent(id), base).href;
 
+// 別端末のViewer URLでは席の操作権を求めず、開始後はそのまま公開視点で観戦する。
+export function joinFormMode({viewer, status, open_seats}) {
+  if (viewer.joined || !['waiting', 'starting'].includes(status)) return null;
+  return status === 'waiting' && open_seats > 0 ? 'open' : 'spectate';
+}
+
 export function waitingDuration({waiting_deadline, server_time}) {
   const diff = Date.parse(waiting_deadline) - Date.parse(server_time);
   return Number.isFinite(diff) ? Math.max(0, diff) : null;

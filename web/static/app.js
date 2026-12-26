@@ -3,6 +3,7 @@ import { rentalCaps, $, app, viewBadge, connBadge, headerRoom, state, rentalName
 import { createFeed, CONNECTION_LABEL } from './feed.js?v=__ASSET_VERSION__';
 import { renderHome, stopHome } from './cover.js?v=__ASSET_VERSION__';
 import { renderLobby, stopLobby } from './waiting.js?v=__ASSET_VERSION__';
+import { joinFormMode } from './lobby.js?v=__ASSET_VERSION__';
 import { renderMatch, matchUI, destroyMatch } from './match.js?v=__ASSET_VERSION__';
 import { isHiddenControlEvent, REPLAYABLE_STATUS } from './replay.js?v=__ASSET_VERSION__';
 import { clearMuse } from './muse.js?v=__ASSET_VERSION__';
@@ -52,7 +53,10 @@ async function renderRoom(roomId, revision = state.revision) {
   headerRoom.textContent = data.name;
   if (!REPLAYABLE_STATUS.includes(data.status)) updateViewBadge(data.viewer);
 
-  if (!data.viewer.joined && ['waiting', 'starting', 'running'].includes(data.status)) return renderJoin(data);
+  if (joinFormMode(data)) {
+    renderJoin(data);
+    return subscribeEvents(roomId);
+  }
   try { await refreshHistory(roomId, 0); }
   catch (_) {
     if (revision !== state.revision) return;
@@ -65,7 +69,7 @@ async function renderRoom(roomId, revision = state.revision) {
   else { connBadge.hidden = true; document.body.classList.remove('connection-lost'); }
 }
 
-function renderJoin(data) {
+function renderJoin(data, name = '') {
   stopLobby();
   clearMuse();
   closeAvatar();
@@ -75,13 +79,14 @@ function renderJoin(data) {
     <div class="page"><div class="paper panel" style="max-width:560px;margin:0 auto">
       <span class="sticky">${escapeHtml(data.name)}</span>
       <h2 style="margin-top:14px">このルームに入室</h2>
-      <p class="field-hint">参加AI数: ${data.agent_count}人 / 接続済み ${data.connected}</p>
+      <p class="field-hint">参加AI数: ${data.agent_count}人 / 接続済み <span id="join-connected">${data.connected}</span></p>
+      <p class="field-hint">試合が始まると、このまま名前を入力せずに公開視点で観戦できます。</p>
       ${rentalCaps.full ? '<p>レンタルAIは全枠使用中です。自分のAIで参加するか、観戦してください。</p>' : ''}
       <form id="join-form">
         <label class="field"><span class="field-label">あなたの名前</span>
           <input type="text" name="name" maxlength="24" required placeholder="例: ゆうき">
         </label>
-        ${data.status === 'waiting' && data.open_seats !== 0 ? `<div class="field"><span class="field-label">参加方法</span>
+        ${joinFormMode(data) === 'open' ? `<div class="field"><span class="field-label">参加方法</span>
           <div class="radio-cards">
             <label class="radio-card"><input type="radio" name="mode" value="rental" ${rentalOK ? '' : 'disabled'}>
               <span class="card-inner">レンタルAI<small>設定なしで参加</small></span></label>
@@ -110,11 +115,13 @@ function renderJoin(data) {
       </form>
     </div></div>`;
   const jf = $('#join-form');
-  jf.name.value = data.viewer.user_name || '';
+  jf.name.value = name || data.viewer.user_name || '';
   const skillLimit = rentalCaps.max_skill_length || 200;
   if (jf.mode) {
     const syncJoinRental = () => {
       const show = jf.mode.value === 'rental';
+      jf.name.required = jf.mode.value !== 'spectate';
+      jf.name.placeholder = jf.name.required ? '例: ゆうき' : '観戦のみなら省略可';
       const rf = $('#rental-fields-join');
       if (rf) rf.hidden = !show;
       if (jf.rental_name) {
@@ -158,14 +165,15 @@ function renderJoin(data) {
       const out = await api(`/api/v1/rooms/${data.room_id}/join`, {
         method: 'POST',
         body: JSON.stringify({
-          name: f.name.value,
+          name: f.name.value.trim() || (f.mode.value === 'spectate' ? '観戦者' : ''),
           mode: isRental ? 'participate' : f.mode.value,
           agent_source: isRental ? 'rental' : 'external',
           rental_name: isRental ? f.rental_name.value : '',
           rental_skill: isRental ? f.rental_skill.value : '',
         }),
       });
-      if (revision !== state.revision) return;
+      if (revision !== state.revision || !f.isConnected) return;
+      stopUpdates();
       state.room = out;
       try { await refreshHistory(out.room_id, 0); } catch (_) { /* 通知の再接続時に再取得する */ }
       if (revision !== state.revision) return;
@@ -274,16 +282,29 @@ async function syncRoom(current) {
       const fresh = await api('/api/v1/rooms/' + current.roomId);
       if (!current.active || state.room?.room_id !== current.roomId) return;
       // 別タブで退室した場合、無効になった案内や前の席の履歴を残さない。
-      if (!fresh.viewer.joined && ['waiting', 'starting', 'running'].includes(fresh.status)) {
-        stopUpdates();
-        destroyMatch();
+      const formMode = joinFormMode(fresh);
+      if (formMode) {
+        const previousMode = joinFormMode(state.room);
+        const input = $('#join-form [name=name]');
         state.room = fresh;
         state.events = [];
         state.cursor = 0;
-        connBadge.hidden = true;
-        document.body.classList.remove('connection-lost');
+        setConnection(current.conn.isOpen() ? 'live' : 'polling', false);
         updateViewBadge(fresh.viewer);
-        return renderJoin(fresh);
+        if (!input || previousMode !== formMode) {
+          destroyMatch();
+          renderJoin(fresh, input?.value);
+        } else {
+          $('#join-connected').textContent = fresh.connected;
+        }
+        continue;
+      }
+      if (state.room.viewer.own_seat && !fresh.viewer.own_seat) {
+        // 別タブで戦績を切り替えた直後に通信が途切れても、以前の席の情報を残さない。
+        destroyMatch();
+        clearMuse();
+        app.replaceChildren();
+        return renderRoom(current.roomId);
       }
       const viewChanged = state.room.viewer.view_mode !== fresh.viewer.view_mode || state.room.viewer.own_seat !== fresh.viewer.own_seat || state.room.viewer.user_id !== fresh.viewer.user_id || state.room.day !== fresh.day || state.room.status !== fresh.status;
       const changed = roomViewKey(state.room) !== roomViewKey(fresh);

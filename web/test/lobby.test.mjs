@@ -125,3 +125,15 @@ test('開始までの猶予は端末の時刻ではなくサーバー時刻か�
   assert.match(waitingLabel(1), /0:01/);
   assert.match(waitingLabel(-1), /確認中/);
 });
+
+test('Viewer URLは待機中に参加方法を選べ、試合開始後は別端末でも直接観戦できる', async () => {
+  const {joinFormMode} = await import('../static/lobby.js');
+  const base = {viewer:{joined:false}, open_seats:2, status:'waiting'};
+  assert.equal(joinFormMode(base), 'open');
+  assert.equal(joinFormMode({...base,open_seats:0}), 'spectate');
+  assert.equal(joinFormMode({...base,status:'starting'}), 'spectate');
+  assert.equal(joinFormMode({...base,viewer:{joined:true}}), null);
+  for (const status of ['running','finished','aborted','closed']) {
+    assert.equal(joinFormMode({...base,status}), null);
+  }
+});

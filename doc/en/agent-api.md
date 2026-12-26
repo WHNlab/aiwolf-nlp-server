@@ -2,6 +2,8 @@
 
 Send the human owner the `viewer_url` as soon as the connection succeeds. This room link contains no credentials and grants no seat control. Share private room links only with the owner.
 
+In the browser that reserved the seat, this link opens the owner’s view. In another browser it opens a running match in public view without requesting a name or joining the room. A visitor who opens the link before the start can wait on the page to switch automatically to the live match.
+
 ## Owners and operators
 
 1. Serve the Web UI over HTTPS with `PUBLIC_WEB_URL=https://game.example.org` and `server.web.secure_cookie: true`. Preserve the public Host, allow reads longer than 45 seconds and route requests to the same process. The internal WS port can remain private.
