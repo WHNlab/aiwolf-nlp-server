@@ -39,6 +39,11 @@ export class HistoryDrawer {
     const added = visible.filter(e => !old.has(e.seq) && ['talk', 'whisper'].includes(e.type));
     if (this.opened && !this.follow) this.unread += added.length;
     const permissionsChanged = this.room && JSON.stringify([this.room.viewer.view_mode, this.room.viewer.own_seat, this.room.viewer.user_id]) !== JSON.stringify([room.viewer.view_mode, room.viewer.own_seat, room.viewer.user_id]);
+    if (visible.length < this.events.length || permissionsChanged) {
+      this.unread = 0;
+      this.renderedHtml = '';
+      this.list.replaceChildren();
+    }
     this.events = visible;
     this.room = room;
     this.setOptions('day', [...new Set(visible.map(e => e.day))].map(day => [String(day), `${day}日目`]), 'すべて');

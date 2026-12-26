@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const source = await read('../static/lobby.js');
 const { patchRegions, shareUrl, resultLabel, teamLabel } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
-const app = await read('../static/app.js');
+const app = (await Promise.all(['app','cover','waiting','seats','match'].map(n => read('../static/' + n + '.js')))).join('\n');
 
 function region() {
   return { writes: 0, set innerHTML(_) { this.writes++; } };
@@ -47,7 +47,7 @@ test('入室と開始は画面移動後の応答を捨てる', () => {
   for (const path of ['/join`', '/start`']) {
     const at = app.indexOf(path);
     const after = app.slice(at, app.indexOf('renderRoomView(out)', at));
-    assert.match(after, /if \(revision !== routeRevision\) return;/, path);
+    assert.match(after, /if \(revision !== state\.revision\) return;/, path);
   }
 });
 

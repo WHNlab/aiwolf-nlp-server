@@ -139,3 +139,43 @@ export function replayDelayFor(prev, e, phaseChanged, speed = 1) {
   if (phaseChanged) ms = Math.max(ms, 950);
   return Math.max(120, Math.round(ms / s));
 }
+
+// 推理中は許可した種類だけを渡す。護衛が成功した夜も公開上は犠牲なし。
+export function replayFrame(room, timeline, pos, god) {
+  const events = timeline.slice(0,pos);
+  if (pos >= timeline.length) return { room, events };
+  const view = projectRoom(room,timeline,pos);
+  view.replaying = true;
+  view.viewer = {...room.viewer, view_mode:god ? 'omniscient' : 'public', can_consult:false, can_switch_perspective:false};
+  view.private_agent = null;
+  view.abort_reason = view.win_side = undefined;
+  view.seats.forEach((seat,i) => {
+    seat.role = god ? room.seats[i].role : '';
+    seat.rental_error = seat.rental_state = '';
+  });
+  if (god) return {room:view, events};
+  const visible = events.filter(e => ['game_start','talk','day','execute','attack'].includes(e.type))
+    .map(e => e.type === 'attack' && e.guarded ? {type:'attack', day:e.day, seq:e.seq, text:'襲撃なし'} : e);
+  if (view.progress.phase === 'finished') view.progress.phase = 'day_result';
+  return {room:view, events:visible};
+}
+
+export function scenes(timeline) {
+  const seen = new Map();
+  timeline.forEach((e,i) => {
+    const phase = phaseAfterEvent(e);
+    const name = e.type === 'day' ? '朝' : ['vote','execute'].includes(e.type) ? '投票・追放' : phase === 'night' ? '夜' : '';
+    const label = Number(e.day) + '日目 · ' + name;
+    if (name && !seen.has(label)) seen.set(label,i+1);
+  });
+  seen.set('決着',timeline.length);
+  return [...seen];
+}
+
+export const newerCount = (events,pinned) => events.filter(e => e.seq > pinned.seq && e.type === pinned.type).length;
+
+export function outcome(room, role) {
+  if (room.status !== 'finished' || !['VILLAGER','WEREWOLF'].includes(room.win_side)) return '勝敗なし';
+  const team = ['WEREWOLF','POSSESSED'].includes(role) ? 'WEREWOLF' : 'VILLAGER';
+  return team === room.win_side ? '勝利' : '敗北';
+}

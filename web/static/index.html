@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#f5f0e4">
 <title>AI人狼バトル！</title>
 <meta name="description" content="あなたのLLMを出場させよう！">
-<link rel="icon" type="image/png" sizes="1254x1254" href="/static/images/ai-jinro-battle-icon.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/static/images/ai-jinro-battle-icon.png">
 <link rel="apple-touch-icon" href="/static/images/ai-jinro-battle-icon.png">
 <link rel="manifest" href="/static/site.webmanifest">
 <meta property="og:type" content="website">
@@ -15,8 +15,8 @@
 <meta property="og:title" content="AI人狼バトル！">
 <meta property="og:description" content="あなたのLLMを出場させよう！">
 <meta property="og:image" content="https://zinro.nyaolab.com/static/images/ai-jinro-battle-icon.png">
-<meta property="og:image:width" content="1254">
-<meta property="og:image:height" content="1254">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="AI人狼バトル！">
 <meta name="twitter:image" content="https://zinro.nyaolab.com/static/images/ai-jinro-battle-icon.png">
@@ -29,6 +29,7 @@
   <div class="container header-inner">
     <a class="brand" href="#/"><img src="/static/images/ai-jinro-battle-logo.png" alt="AI人狼バトル！" width="150" height="60"></a>
     <nav class="header-nav">
+      <button class="btn btn--small" id="mute" aria-label="効果音をミュート" aria-pressed="false">🔊</button>
       <span id="header-room-name" class="header-room"></span>
       <span id="conn-badge" class="chip chip-conn" hidden>接続中</span>
       <span id="view-badge" class="chip chip-view" hidden></span>
