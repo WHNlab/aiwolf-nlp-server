@@ -2,7 +2,6 @@ package transport
 
 import (
 	"net/http"
-	"os"
 	"runtime"
 	"strings"
 
@@ -31,16 +30,16 @@ func (s *Server) buildRouter() *gin.Engine {
 		s.handleConnections(c.Writer, c.Request)
 	})
 
-	if s.config.RealtimeBroadcaster.Enable {
-		realtimeGroup := router.Group("/realtime")
-		if s.config.Server.Authentication.Enable {
-			realtimeGroup.Use(receiverAuthMiddleware())
+	// Web有効時はルームのゲームの役職・囁きが混ざるため、生データを配信しない。
+	if !s.config.Server.Web.Enable {
+		if s.config.RealtimeBroadcaster.Enable {
+			s.serveRawFiles(router, "/realtime", s.config.RealtimeBroadcaster.OutputDir)
 		}
-		realtimeGroup.Static("/", s.config.RealtimeBroadcaster.OutputDir)
+		if s.config.TTSBroadcaster.Enable {
+			s.serveRawFiles(router, "/tts", s.config.TTSBroadcaster.SegmentDir)
+		}
 	}
-
 	if s.config.TTSBroadcaster.Enable {
-		router.Static("/tts", s.config.TTSBroadcaster.SegmentDir)
 		go s.ttsBroadcaster.Start()
 	}
 
@@ -48,8 +47,16 @@ func (s *Server) buildRouter() *gin.Engine {
 	return router
 }
 
-// /realtime と REST API で共用する RECEIVER トークン検証。
-func receiverAuthMiddleware() gin.HandlerFunc {
+func (s *Server) serveRawFiles(router *gin.Engine, path string, dir string) {
+	group := router.Group(path)
+	if s.config.Server.Authentication.Enable {
+		group.Use(s.receiverAuthMiddleware())
+	}
+	group.Static("/", dir)
+}
+
+// /realtime・/tts と REST API で共用する RECEIVER トークン検証。
+func (s *Server) receiverAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := c.Query("token")
 		if token == "" {
@@ -59,7 +66,7 @@ func receiverAuthMiddleware() gin.HandlerFunc {
 			c.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
-		if !util.IsValidReceiver(os.Getenv("SECRET_KEY"), token) {
+		if !util.IsValidReceiver(s.secretKey, token) {
 			c.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}

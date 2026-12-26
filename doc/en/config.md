@@ -6,7 +6,7 @@
 
 When running a released binary, `./.env` is loaded; when running directly from the repository, `./config/.env` is loaded.
 
-- `SECRET_KEY`: The secret key used for token verification when `server.authentication.enable` is set to `true` in the configuration file.
+- `SECRET_KEY`: The secret key used for token verification when `server.authentication.enable` is set to `true` in the configuration file (at least 32 bytes).
 
 ### Overriding the Configuration
 
@@ -39,11 +39,13 @@ An HTTP server that lets humans create rooms, watch games, and advise their own 
 
 When the Web UI is enabled, the `/api/v1/games` endpoints on the agent WebSocket server are not published.
 Use the room APIs on the web side (`GET /api/v1/rooms/...`) to watch games.
+For the same reason, `/realtime` and `/tts` are not published either.
 
 ### authentication (Authentication Settings)
 
 - `enable`: Whether to enable connection authentication via tokens.
   Typically, it should be set to `false`.
+  When `true`, startup fails if the `SECRET_KEY` environment variable is unset or shorter than 32 bytes. Room connections with `room_id` are authenticated by the seat token.
 
 ### timeout (Timeout Settings)
 
@@ -196,6 +198,7 @@ A game log has one record per line with comma-separated columns (no quoting). To
 > [!NOTE]
 > The real-time broadcaster is a feature for broadcasting the progress of the game in real-time.\
 > It can be checked at [aiwolfdial.github.io/aiwolf-nlp-viewer/realtime](https://aiwolfdial.github.io/aiwolf-nlp-viewer/realtime).
+> When `server.web.enable` is `true`, the files are still written but not served from `/realtime`.
 
 ## tts_broadcaster (TTS Broadcaster Settings)
 

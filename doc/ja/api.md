@@ -17,17 +17,23 @@
 | `GET /api/v1/games` | 必要 | 進行中のゲーム一覧 (`server.web.enable` が `true` の場合は公開されません) |
 | `GET /api/v1/games/{id}` | 必要 | 指定したゲームの現在状態 (同上) |
 | `GET /api/v1/games/{id}/events` | 必要 | 指定したゲームのイベント配信 (SSE) (同上) |
-| `GET /realtime/...` | 必要 | リアルタイムブロードキャストログの静的配信 |
-| `GET /tts/...` | 不要 | TTS セグメントの静的配信 |
+| `GET /realtime/...` | 必要 | リアルタイムブロードキャストログの静的配信 (`server.web.enable` が `true` の場合は公開されません) |
+| `GET /tts/...` | 必要 | TTS セグメントの静的配信 (同上) |
 
 認証欄が「必要」のエンドポイントは、設定ファイルの `server.authentication.enable` が `true` の場合に限りトークンを要求します。\
-`/realtime` は `realtime_broadcaster.enable` が、`/tts` は `tts_broadcaster.enable` が `true` の場合にのみ公開されます。
+`/realtime` は `realtime_broadcaster.enable` が、`/tts` は `tts_broadcaster.enable` が `true` の場合にのみ公開されます。\
+ただし `server.web.enable` が `true` の場合、この2つは役職や囁きを含むため公開しません（ファイルの出力は行います）。\
+`/tts` の認証は各リクエストに必要です。プレイリスト内のセグメントURLにはトークンが付かないため、プレイヤー側で `Authorization` ヘッダを付けてください。
 
 ## 認証
 
 `server.authentication.enable` が `true` の場合、閲覧者向けのエンドポイントは RECEIVER トークンを要求します。\
 トークンは環境変数 `SECRET_KEY` を秘密鍵とする HMAC 署名の JWT で、クレームに `role: RECEIVER` を含む必要があります。\
 （エージェントが `/ws` へ接続する際のトークンは、`role: PLAYER` とチーム名を示す `team` クレームを含む別のトークンです。）
+
+`SECRET_KEY` は32バイト以上が必要です。未設定または短い場合、認証を有効にしたサーバは起動に失敗します。\
+`room_id` 付きのルーム接続は席トークン（レンタルAIは内部トークンも）を認証とするため、PLAYER トークンは不要です。\
+無効な PLAYER トークンや席トークンの接続は、WebSocket へのアップグレード前に `401 Unauthorized` で拒否します。
 
 以下のいずれかの方法で渡します。
 
@@ -87,7 +93,8 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8080/api/v1/games
 ### GET /api/v1/readyz
 
 新しい接続を受け付けられるかどうかを示します。\
-`SIGTERM` などを受信してシャットダウン中の場合は `503 Service Unavailable` と `{"status": "draining"}` を返します。
+`SIGTERM` などを受信してシャットダウン中の場合は `503 Service Unavailable` と `{"status": "draining"}` を返します。\
+この間は `/ws` への接続と、ルームの作成・参加・開始、レンタルAI設定の更新も `503 Service Unavailable` で拒否します。
 
 ```json
 { "status": "ready" }
