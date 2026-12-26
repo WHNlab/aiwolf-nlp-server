@@ -166,11 +166,11 @@ func (s *Server) newObserver() observer.GameObserver {
 func (s *Server) Run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	defer stop()
-	return s.serve(ctx)
+	return s.RunContext(ctx)
 }
 
-// serve は ctx が終了するまで待ち受け、進行中のゲームを終えてから戻る。
-func (s *Server) serve(ctx context.Context) error {
+// RunContext は ctx が終了するまで待ち受け、進行中のゲームを終えてから戻る。
+func (s *Server) RunContext(ctx context.Context) error {
 	servers, listeners, err := s.listen()
 	if err != nil {
 		return err
@@ -220,7 +220,7 @@ func (s *Server) serveListeners(ctx context.Context, servers []*http.Server, lis
 		slog.Error("待受が停止したため、進行中のゲームを終えてから停止します", "error", err)
 		serveErr = fmt.Errorf("待受が停止しました: %w", err)
 	case <-ctx.Done():
-		slog.Info("シグナルを受信しました")
+		slog.Info("サーバの停止を開始します")
 	}
 
 	// 対戦中のAIや観戦者のため、ゲームが終わるまでは待ち受けを続ける。

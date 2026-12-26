@@ -222,7 +222,7 @@ func TestServeFailsWhenPortInUse(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.serve(ctx); err == nil {
+	if err := s.RunContext(ctx); err == nil {
 		t.Fatal("待受に失敗してもエラーになりません")
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(cfg.Server.WebSocket.Port))

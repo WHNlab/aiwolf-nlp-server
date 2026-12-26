@@ -440,7 +440,7 @@ func TestShutdownWaitsForGames(t *testing.T) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		s.serve(ctx)
+		s.RunContext(ctx)
 	}()
 	webURL := "http://127.0.0.1:" + strconv.Itoa(cfg.Server.Web.Port)
 	wsURL := "ws://127.0.0.1:" + strconv.Itoa(cfg.Server.WebSocket.Port) + "/ws"
