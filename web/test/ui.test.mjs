@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { todo, seatStatus, receipt } from '../static/lobby.js';
 import { quickPayload, showPresets } from '../static/home.js';
 import { remaining } from '../static/muse.js';
-import { soundEngine, cues } from '../static/sound.js';
+import { soundEngine, cues, eventCue } from '../static/sound.js';
 import { outcome, newerCount, replayFrame, scenes } from '../static/replay.js';
 import { rightPanelHtml } from '../static/owner.js';
 import { escapeHtml } from '../static/common.js';
@@ -87,11 +87,12 @@ test('音は操作後のみ。設定保存・非表示・非対応・保存拒�
 test('新着だけ鳴らし、初回・追いつき・発言・既読は無音', () => {
   const events = ['talk','execute','attack'].map((type,i)=>({type,seq:i+1}));
   const before = {status:'running'}, after = {status:'finished'};
-  assert.deepEqual(cues(events,0,null,after,false),[]);
-  assert.deepEqual(cues(events,0,before,after,true),[]);
-  assert.deepEqual(cues(events,0,before,after,false),['execute','attack','finish']);
-  assert.deepEqual(cues(events,3,after,after,false),[]);
-  assert.deepEqual(cues(events,2,before,before,false),['attack']);
+  assert.deepEqual(cues(null,after,false),[]);
+  assert.deepEqual(cues(before,after,true),[]);
+  assert.deepEqual(cues(before,after,false),['finish']);
+  assert.deepEqual(cues(after,after,false),[]);
+  assert.deepEqual(events.map(e => eventCue(e)).filter(Boolean),['execute','attack']);
+  assert.deepEqual(events.map(e => eventCue(e,2)).filter(Boolean),['attack']);
 });
 
 const room = {status:'finished',win_side:'WEREWOLF',viewer:{view_mode:'omniscient'},day:1,

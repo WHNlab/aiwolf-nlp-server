@@ -27,6 +27,7 @@ export async function renderHome(revision) {
         <button class="btn btn--primary">クイック参加</button>
       </form>
       <p class="field-hint">空席がなければ公開ルームを作成します。 <a href="#ai-setup">AIのセットアップ</a></p>
+      <ol class="muse-steps" aria-label="Muse 参戦の3ステップ"><li>席で案内をコピー</li><li>Muse に貼る</li><li>接続されたら準備完了</li></ol>
       ${rentalCaps.full ? '<p class="sticky">レンタルAIは全枠使用中です。自分のAIで公開ルームに参加、または観戦できます。</p>' : ''}
     </section>
     <section class="room-directory" aria-label="公開ルーム">

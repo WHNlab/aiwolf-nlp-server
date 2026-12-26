@@ -31,6 +31,7 @@ async function renderRoom(roomId, revision = state.revision) {
   document.body.dataset.page = 'room';
   state.events = [];
   state.cursor = 0;
+  state.quietSeq = 0;
   try { Object.assign(rentalCaps, await api('/api/v1/rental-capabilities')); } catch (_) { /* 既定値のまま */ }
   if (revision !== state.revision) return;
   let data;
@@ -167,7 +168,17 @@ async function refreshHistory(roomId, cursor, current = null) {
   return incoming.length;
 }
 
+function renderClosed(data) {
+  destroyMatch();
+  app.onclick = null;
+  viewBadge.hidden = true;
+  document.body.dataset.page = 'room';
+  app.innerHTML = `<div class="page"><div class="paper panel empty"><h2>このルームは閉室しました</h2><p>${escapeHtml(data.abort_reason || '試合は開始されませんでした。')}</p><div class="steps"><a class="btn btn--primary" href="#/quick">クイック参加</a><a class="btn" href="#/">表紙</a></div></div></div>`;
+}
+
 function renderRoomView(data, hasNewEvents = false, previousRoom = null) {
+  // 閉室は試合前なので、結果カードやリプレイの選択を出さない。
+  if (data.status === 'closed') return renderClosed(data);
   if (!['waiting','starting'].includes(data.status)) return renderMatch(data, hasNewEvents, previousRoom);
   if (!REPLAYABLE_STATUS.includes(data.status)) updateViewBadge(data.viewer);
   renderLobby(data, renderRoomView);
@@ -215,7 +226,6 @@ async function syncRoom(current) {
       if (!current.active || state.room?.room_id !== current.roomId) return;
       const viewChanged = state.room.viewer.view_mode !== fresh.viewer.view_mode || state.room.viewer.own_seat !== fresh.viewer.own_seat || state.room.viewer.user_id !== fresh.viewer.user_id || state.room.day !== fresh.day || state.room.status !== fresh.status;
       const changed = roomViewKey(state.room) !== roomViewKey(fresh);
-      const oldCursor = state.cursor;
       let newEvents = 0;
       if (reload || viewChanged || fresh.cursor > state.cursor) {
         newEvents = await refreshHistory(current.roomId, reload || viewChanged ? 0 : state.cursor, current);
@@ -225,8 +235,9 @@ async function syncRoom(current) {
       state.room = fresh;
       setConnection(current.conn.isOpen() ? 'live' : 'polling', !(changed || newEvents));
       headerRoom.textContent = fresh.name;
-      for (const cue of cues(state.events, oldCursor, previousRoom, fresh, current.catchingUp || document.hidden)) play(cue);
-
+      const silent = current.catchingUp || document.hidden;
+      if (silent) state.quietSeq = state.cursor;
+      for (const cue of cues(previousRoom, fresh, silent)) play(cue);
       state.catchingUp = current.catchingUp;
       if (changed) renderRoomView(fresh, newEvents > 0, previousRoom);
       else if (newEvents && matchUI) renderMatch(fresh, true);

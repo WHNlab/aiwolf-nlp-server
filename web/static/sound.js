@@ -1,8 +1,11 @@
 const tones = { execute:[220,330], attack:[660,880], finish:[392,494,587,784], seat:[440], advice:[523] };
 
-export function cues(events, cursor, before, after, silent) {
+// 追放・夜明けは受信時ではなく画面に出た時に鳴らし、音で先の展開を漏らさない。
+export const eventCue = (e, quietSeq = 0) => ['execute','attack'].includes(e?.type) && e.seq > quietSeq ? e.type : '';
+
+export function cues(before, after, silent) {
   if (silent || !before) return [];
-  const list = events.filter(e => e.seq > cursor && ['execute','attack'].includes(e.type)).map(e => e.type);
+  const list = [];
   if (after.status === 'waiting' && after.participants > before.participants) list.push('seat');
   if (after.status === 'finished' && before.status !== 'finished') list.push('finish');
   return list;

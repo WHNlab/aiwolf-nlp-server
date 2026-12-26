@@ -205,7 +205,9 @@ Created with built-in ImageGen using the existing logo and the user's seating-re
 ## 13. Initial implementation
 
 - `web/static/tabletop.js` / `tabletop.css`: neutral robots and the table. Lightweight SVG and CSS draw individual seats, labels, and states instead of using the mockup as a background image.
-- `web/static/app.js` / `match.css`: match screen, latest speech, owner panel, participant details, and results. Lobby, invitations, and home retain their existing navigation.
+- `web/static/app.js`: entry point, routing, and synchronization. The UI is split into `cover.js` (home), `waiting.js` (lobby), `match.js` (match and replay), `owner.js` (owner panel), `muse.js` (Muse onboarding), `effects.js` (bulletins and results), and `sound.js` (sound effects), with shared helpers in `common.js`.
+- Finished matches do not autoplay. The winner, roles, and deaths stay hidden until the viewer picks "deduce along" or "omniscient". Sounds are limited to exile, dawn, the final result, seating, and advice; individual utterances are silent.
+- `web/static/match.css`: styling for the match screen, latest speech, participant details, and results. Lobby, invitations, and home retain their existing navigation.
 - `web/static/history.js`: a history notebook using native `dialog`. Day, speaker, and channel filters preserve reading position and unread counts while reading older entries. Private messages stay in the owner panel.
 - The server supplies actual public phases and public response waits through `progress`. Deadlines are `null` in this release; no countdown or next speaker is displayed.
 - Asset versions include the split modules so a screen update does not retain outdated components.

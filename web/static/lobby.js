@@ -14,10 +14,10 @@ export function patchRegions(regions, next, isBusy = () => false) {
 export async function shareUrl(url, { clipboard, notify, ask }) {
   try {
     await clipboard.writeText(url);
-    notify('観戦URLをコピーしました');
+    notify('招待URLをコピーしました');
   } catch (_) {
     // HTTPのLAN接続などでは clipboard が無いため、選択できる形で見せる。
-    ask('コピーできませんでした。観戦URLを手動でコピーしてください', url);
+    ask('コピーできませんでした。招待URLを手動でコピーしてください', url);
   }
 }
 

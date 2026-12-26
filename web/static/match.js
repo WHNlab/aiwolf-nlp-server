@@ -5,6 +5,7 @@ import { HistoryDrawer } from './history.js?v=__ASSET_VERSION__';
 import { REPLAYABLE_STATUS, visibleTimeline, replayFrame, scenes, newerCount, phaseAt, bannerText, replayDelayFor, resumePosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
 import { receipt, resultLabel, teamLabel } from './lobby.js?v=__ASSET_VERSION__';
 import { rightPanelHtml, bindOwner } from './owner.js?v=__ASSET_VERSION__';
+import { play, eventCue } from './sound.js?v=__ASSET_VERSION__';
 import { seatListHtml } from './seats.js?v=__ASSET_VERSION__';
 function eventHtml(e) {
   const who = seatNameOf(e.from_idx);
@@ -202,6 +203,7 @@ function armLiveTicker(ui) {
   ui.liveTimer = setTimeout(() => {
     ui.liveTimer = null;
     if (!matchUI || matchUI !== ui || ui.mode !== 'live' || ui.pos >= ui.total) return;
+    play(eventCue(ui.timeline[ui.pos], state.quietSeq));
     ui.pos++;
     renderMatch(state.room, true);
   }, ui.pos === 0 ? 200 : 450);
@@ -249,7 +251,9 @@ function scheduleReplay(ui) {
   ui.replayTimer = setTimeout(() => {
     ui.replayTimer = null;
     if (!matchUI || matchUI !== ui || !ui.replay.playing) return;
+    play(eventCue(ui.timeline[ui.pos]));
     ui.pos++;
+    if (ui.pos === ui.total && state.room.status === 'finished') play('finish');
     renderMatch(state.room, true);
     scheduleReplay(ui);
   }, replayStepAhead(ui));
