@@ -256,6 +256,12 @@ func TestNewMatchOptimizerResetsInProgressOnLoad(t *testing.T) {
 	}
 	var cfg model.Config
 	cfg.Matching.OutputPath = path
+	cfg.Matching.TeamCount = 2
+	cfg.Matching.GameCount = 1
+	cfg.Game.AgentCount = 2
+	cfg.Logic.Roles = map[int]map[string]int{
+		2: {"VILLAGER": 2},
+	}
 	mo, err := NewMatchOptimizer(cfg)
 	if err != nil {
 		t.Fatalf("読み込みに失敗しました: %v", err)

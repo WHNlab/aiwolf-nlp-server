@@ -13,6 +13,16 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// maxMessageSize は1メッセージの受信上限。transport 側でも同値以下の上限を
+// 設定するため、ここで上書きしても相手の制限を緩めない。
+const maxMessageSize = 64 * 1024
+
+// errMessageQueueFull は受信キューが満杯のときの終端エラー。
+var errMessageQueueFull = errors.New("受信メッセージのキューが満杯です")
+
+// connError は atomic.Value に同じ型で入れるためのエラーの箱。
+type connError struct{ err error }
+
 // ErrEmptyTeamName はNAME応答から末尾の数字を除いた残りが空だった場合のエラー。
 var ErrEmptyTeamName = errors.New("チーム名が空です")
 
@@ -74,6 +84,7 @@ type Connection struct {
 	messages     chan AgentMessage
 	done         chan struct{}
 	ready        *atomic.Bool
+	errVal       *atomic.Value
 	keepalive    *keepaliveState
 }
 
@@ -88,6 +99,17 @@ type keepaliveState struct {
 // Done は待機中も含め、WebSocket の読み取りが終了したことを通知する。
 func (c *Connection) Done() <-chan struct{} {
 	return c.done
+}
+
+// ReadErr は読み取り goroutine の終端エラーを返す。Done が閉じたあとに有効。
+func (c *Connection) ReadErr() error {
+	if c.errVal == nil {
+		return nil
+	}
+	if v := c.errVal.Load(); v != nil {
+		return v.(connError).err
+	}
+	return nil
 }
 
 func NewConnection(conn *websocket.Conn, header *http.Header) (*Connection, error) {
@@ -112,6 +134,7 @@ func newConnection(conn *websocket.Conn, header *http.Header, webRoom bool) (*Co
 		return nil, err
 	}
 	slog.Info("NAMEパケットを送信しました", "remote_addr", conn.RemoteAddr().String())
+	conn.SetReadLimit(maxMessageSize)
 	_, res, err := conn.ReadMessage()
 	if err != nil {
 		slog.Error("NAMEリクエストの受信に失敗しました", "error", err)
@@ -136,6 +159,7 @@ func newConnection(conn *websocket.Conn, header *http.Header, webRoom bool) (*Co
 		messages:     make(chan AgentMessage, 100),
 		done:         make(chan struct{}),
 		ready:        &atomic.Bool{},
+		errVal:       &atomic.Value{},
 		keepalive:    &keepaliveState{stop: make(chan struct{})},
 	}
 	// 待機中の半開き接続を検出するため、Pong期限つきで定期Pingを送る。
@@ -158,19 +182,31 @@ func newConnection(conn *websocket.Conn, header *http.Header, webRoom bool) (*Co
 }
 
 func (c *Connection) readMessages() {
-	defer close(c.done)
+	readLoop(c.Conn, c.ready, c.messages, c.errVal, c.done)
+}
+
+// readLoop は WebSocket の読み取りを担い、終了時に終端エラーを記録して done を閉じる。
+// 本文はチャネルへ決してブロック送信しない。満杯ならプロトコル違反として切断し、
+// goroutine の滞留と done 未クローズを防ぐ。
+func readLoop(conn *websocket.Conn, ready *atomic.Bool, messages chan<- AgentMessage, errVal *atomic.Value, done chan struct{}) {
+	defer close(done)
 	for {
-		_, data, err := c.Conn.ReadMessage()
+		_, data, err := conn.ReadMessage()
 		if err != nil {
-			select {
-			case c.messages <- AgentMessage{Err: err}:
-			default:
-			}
+			errVal.Store(connError{err})
 			return
 		}
 		// ゲーム開始前の本文は応答として扱わない。制御フレームは ReadMessage が処理する。
-		if c.ready.Load() {
-			c.messages <- AgentMessage{Data: data}
+		if ready != nil && !ready.Load() {
+			continue
+		}
+		select {
+		case messages <- AgentMessage{Data: data}:
+		default:
+			errVal.Store(connError{errMessageQueueFull})
+			slog.Warn("受信チャネルが満杯のため、プロトコル違反として接続を切断します", "remote_addr", conn.RemoteAddr().String())
+			conn.Close()
+			return
 		}
 	}
 }

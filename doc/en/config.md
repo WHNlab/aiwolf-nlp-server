@@ -149,6 +149,7 @@ The total number of roles should match the sum of all the keys.
 - `team_count`: The number of participating teams. (Only applies when `is_optimize` is `true`).
 - `game_count`: The total number of games. (Only applies when `is_optimize` is `true`).
 - `output_path`: The output file path for the match history. (Only applies when `is_optimize` is `true`).
+  The server refuses to start if `team_count`, `game_count`, `infinite_loop`, or the role composition in the existing history differs from the current settings. Use a separate path for each configuration.
 - `infinite_loop`: Whether to add more games after all combinations of matching have been completed. (Only applies when `is_optimize` is `true`).
   Generally, it should be set to `false`.
 

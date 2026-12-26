@@ -149,6 +149,7 @@ Webでは人数だけを差し替えて5人・9人・13人のルームを作る�
 - `team_count`: 参加するチーム数 (`is_optimize` が `true` の場合に限る)
 - `game_count`: 全体のゲーム数 (`is_optimize` が `true` の場合に限る)
 - `output_path`: マッチ履歴の出力ファイル (`is_optimize` が `true` の場合に限る)
+  既存の履歴の `team_count`・`game_count`・`infinite_loop`・役職構成が現在の設定と一致しない場合、サーバは起動しません。人数や設定ごとに別のパスを指定してください。
 - `infinite_loop`: 組み合わせマッチングがすべて終了した場合に全体のゲーム数分のゲームを追加するかどうか (`is_optimize` が `true` の場合に限る)
   基本的には `false` で問題ありません。
 
