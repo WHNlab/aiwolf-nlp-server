@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/matchmaking"
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
@@ -82,7 +83,7 @@ func NewServer(config model.Config) (*Server, error) {
 	}
 	gameSettings, err := model.NewSetting(config)
 	if err != nil {
-		return nil, errors.New("ゲーム設定の作成に失敗しました")
+		return nil, fmt.Errorf("ゲーム設定の作成に失敗しました: %w", err)
 	}
 	if config.JSONLogger.Enable {
 		server.jsonLogger = service.NewJSONLogger(config)
@@ -106,7 +107,7 @@ func NewServer(config model.Config) (*Server, error) {
 	if config.Matching.IsOptimize {
 		matchOptimizer, err = matchmaking.NewMatchOptimizer(config)
 		if err != nil {
-			return nil, errors.New("マッチオプティマイザの作成に失敗しました")
+			return nil, fmt.Errorf("マッチオプティマイザの作成に失敗しました: %w", err)
 		}
 	}
 	server.manager = orchestrator.NewGameManager(config, gameSettings, matchmaking.NewWaitingRoom(config), matchOptimizer, server.newObserver)
@@ -312,7 +313,7 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 	if isRoom {
 		if err := s.roomManager.AgentJoin(roomID, query.Get("seat_token"), conn); err != nil {
 			slog.Warn("席への参加を拒否しました", "error", err)
-			conn.Conn.Close()
+			rejectConnection(conn.Conn, err.Error())
 		}
 		// 接続は席に保持され、ゲーム開始まで待機する。
 		return
@@ -320,12 +321,23 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 
 	if s.config.Server.Authentication.Enable && !util.IsValidPlayerToken(s.secretKey, playerToken, conn.TeamName) {
 		slog.Warn("トークンが無効です", "team_name", conn.TeamName)
-		conn.Conn.Close()
+		rejectConnection(conn.Conn, "トークンが無効です")
 		slog.Info("クライアントの接続を切断しました", "team_name", conn.TeamName)
 		return
 	}
 
 	s.manager.TryStartGame(*conn)
+}
+
+// rejectConnection は通信障害と区別して再接続を繰り返さないよう、理由を伝えて切断する。
+func rejectConnection(ws *websocket.Conn, reason string) {
+	// クローズフレームの本文は125バイトまで。
+	for len(reason) > 123 {
+		_, size := utf8.DecodeLastRuneInString(reason)
+		reason = reason[:len(reason)-size]
+	}
+	ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, reason), time.Now().Add(time.Second))
+	ws.Close()
 }
 
 // checkSeat は席に座らせずに、席トークンを検証する。

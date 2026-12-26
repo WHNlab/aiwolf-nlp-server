@@ -132,6 +132,11 @@ func genToken(bytesLen int) string {
 	return hex.EncodeToString(b)
 }
 
+// newRoomID は非公開ルームの招待コードを兼ねるため、推測できない乱数で作る。
+func newRoomID() string {
+	return ulid.MustNew(ulid.Timestamp(time.Now()), rand.Reader).String()
+}
+
 // ---- セッション ----
 
 // GetOrCreateSession はCookie相当のトークンを解決する。無ければ新規発行する。
@@ -146,6 +151,9 @@ func (m *Manager) GetOrCreateSession(token string) (*Session, bool) {
 		}
 	}
 	m.startSweeper()
+	if len(m.sessions) >= maxSessions {
+		m.evictSessionLocked()
+	}
 	s := &Session{Token: genToken(16), UserID: "u-" + ulid.Make().String(), Created: m.clock(), lastSeen: m.clock()}
 	m.sessions[s.Token] = s
 	return s, true
@@ -241,9 +249,9 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 		m.mu.Unlock()
 		return nil, ErrTooManyRooms
 	}
-	sess.Name = p.UserName
+	sess.setName(p.UserName)
 	r := &Room{
-		ID:        ulid.Make().String(),
+		ID:        newRoomID(),
 		Name:      p.RoomName,
 		Config:    cfg,
 		AgentCnt:  p.AgentCount,
@@ -311,7 +319,7 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 			m.mu.Lock()
 			delete(m.rooms, r.ID)
 			m.mu.Unlock()
-			return nil, errors.New("レンタルAIの空き枠が足りません。作成するAIの数を減らしてください")
+			return nil, ErrRentalSlots
 		}
 	default:
 		m.mu.Lock()
@@ -448,9 +456,10 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 	if len([]rune(name)) > maxUserNameLen {
 		return nil, ErrNameTooLong
 	}
-	m.mu.Lock()
-	sess.Name = name
-	m.mu.Unlock()
+	if mode != "participate" && mode != "spectate" {
+		return nil, ErrInvalidInput
+	}
+	sess.setName(name)
 
 	// レンタル可否の確認はr.mu取得前に行う（ロック順 m.mu → r.mu を守るため）。
 	// Config/AgentCntは作成後不変なのでロックなしで読める。既存メンバーの再入室では
@@ -480,9 +489,13 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 	if r.archived || r.Status == StatusClosed || r.Status == StatusFinished || r.Status == StatusAborted {
 		return nil, ErrAlreadyStarted
 	}
-	if member, ok := r.Members[sess.UserID]; ok {
+	member := r.Members[sess.UserID]
+	if member != nil {
 		member.Name = name
-		return member, nil
+		// 観戦中のメンバーが参加を求めた場合は、席の割り当てへ進む。
+		if mode != "participate" || member.SeatID != "" {
+			return member, nil
+		}
 	}
 	var available *Seat
 	if mode == "participate" {
@@ -497,9 +510,12 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 			return nil, ErrRentalReservationExpired
 		}
 	}
-	member := &Member{UserID: sess.UserID, Name: name, IsHost: false, Joined: time.Now()}
-	r.Members[sess.UserID] = member
+	if member == nil {
+		member = &Member{UserID: sess.UserID, Name: name, Joined: time.Now()}
+		r.Members[sess.UserID] = member
+	}
 	if available != nil {
+		available.RentalError = ""
 		switch agentSource {
 		case "", "external":
 		case "rental":
@@ -510,9 +526,6 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 			available.RentalState = "preparing"
 			available.InternalToken = genToken(24)
 			m.reserveRentalLocked(r)
-		default:
-			delete(r.Members, sess.UserID)
-			return nil, ErrInvalidInput
 		}
 		available.UserID = sess.UserID
 		available.UserName = name
@@ -528,6 +541,16 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 		}
 	}
 	return member, nil
+}
+
+// resetOccupant は前の利用者の情報を残さず、席を空席に戻す。
+func (s *Seat) resetOccupant() {
+	s.UserID, s.UserName = "", ""
+	s.Connected, s.Claimed = false, false
+	s.Team, s.Original = "", ""
+	s.Source = "external"
+	s.RentalName, s.RentalSkill, s.RentalState, s.RentalError = "", "", "", ""
+	s.InternalToken = ""
 }
 
 // freeSeatLocked は r.mu 保持中に呼ぶ。
@@ -653,7 +676,7 @@ func (m *Manager) checkRentalUsable(r *Room, userID string) error {
 		return ErrInvalidInput
 	}
 	if m.countRentalSeats(userID, r.ID) >= maxRentalPerUser {
-		return errors.New("レンタルAIを利用中のルームがすでにあります")
+		return ErrRentalInUse
 	}
 	return nil
 }
@@ -750,6 +773,9 @@ func (m *Manager) UpdateRental(r *Room, sess *Session, seatID, name, skill strin
 	if err != nil {
 		return err
 	}
+	// 失敗した席は枠を手放すため、再試行もルーム作成の空き枠確認と直列化する。
+	m.rentalMu.Lock()
+	defer m.rentalMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if m.expireLocked(r) {
@@ -790,8 +816,7 @@ func (m *Manager) Start(r *Room, sess *Session) error {
 	if err := m.reserveStart(r, sess); err != nil {
 		return err
 	}
-	m.startGame(r)
-	return nil
+	return m.startGame(r)
 }
 
 // reserveStart は開始条件を確認し、ゲームを終了待ちの対象に登録する。
@@ -823,7 +848,7 @@ func (m *Manager) reserveStart(r *Room, sess *Session) error {
 }
 
 // startGame は席の接続からゲームを生成して非同期で進行する。
-func (m *Manager) startGame(r *Room) {
+func (m *Manager) startGame(r *Room) error {
 	r.mu.Lock()
 	conns := make([]model.Connection, 0, len(r.Seats))
 	for _, s := range r.sortedSeats() {
@@ -836,7 +861,7 @@ func (m *Manager) startGame(r *Room) {
 		r.mu.Unlock()
 		m.broadcast(r)
 		m.games.Done()
-		return
+		return ErrNotReady
 	}
 	game := logic.NewGame(&r.Config, r.settings, conns)
 	r.game = game
@@ -871,6 +896,7 @@ func (m *Manager) startGame(r *Room) {
 			r.WinSide = string(win)
 		}
 		r.finishedAt = time.Now()
+		m.releaseGameLocked(r)
 		r.mu.Unlock()
 		if err := m.saveReplay(r); err != nil {
 			slog.Error("対戦記録を保存できませんでした", "room", r.ID, "error", err)
@@ -879,6 +905,7 @@ func (m *Manager) startGame(r *Room) {
 		m.closeSubscribers(r)
 		slog.Info("ルームのゲームが終了しました", "room", r.ID, "win", win)
 	}()
+	return nil
 }
 
 // Claim はキーフレーズを検証して所有者の視点を解放する。
@@ -933,18 +960,7 @@ func (m *Manager) Leave(r *Room, sess *Session) error {
 				d.Detach(seat)
 			}
 		}
-		seat.UserID = ""
-		seat.UserName = ""
-		seat.Connected = false
-		seat.Team = ""
-		seat.Original = ""
-		seat.Source = "external"
-		seat.RentalName = ""
-		seat.RentalSkill = ""
-		seat.RentalState = ""
-		seat.InternalToken = ""
-		seat.RentalError = ""
-		seat.Claimed = false
+		seat.resetOccupant()
 		// 退室者が知る招待情報で次の利用者の席へ入れないようにする。
 		m.seatTokens.Delete(seat.Token)
 		seat.Token = genToken(24)

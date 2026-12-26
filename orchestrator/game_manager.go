@@ -10,6 +10,7 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/matchmaking"
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/observer"
+	"github.com/gorilla/websocket"
 )
 
 // 待機部屋・マッチオプティマイザ・進行中ゲームの登録簿を持ち、マッチングとゲームの
@@ -61,6 +62,8 @@ func (m *GameManager) TryStartGame(conn model.Connection) {
 	// NAME応答を待つ間に停止が始まった接続で、新しいゲームを作らない。
 	if m.shuttingDown.Load() {
 		slog.Warn("停止準備中のため接続を切断します", "team_name", conn.TeamName)
+		// サーバ都合の切断だと分かるようにする。
+		conn.Conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, "サーバは停止準備中です"), time.Now().Add(time.Second))
 		conn.Conn.Close()
 		return
 	}

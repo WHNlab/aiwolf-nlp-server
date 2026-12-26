@@ -47,6 +47,8 @@ var (
 	ErrInvalidToken      = errors.New("招待トークンが無効です")
 	ErrSeatNotClaimable  = errors.New("この席は利用できません")
 	ErrRentalUnavailable = errors.New("レンタルAIは現在利用できません")
+	ErrRentalSlots       = errors.New("レンタルAIの空き枠が足りません。作成するAIの数を減らしてください")
+	ErrRentalInUse       = errors.New("レンタルAIを利用中のルームがすでにあります")
 	ErrSkillTooLong      = errors.New("カスタムSKILLは200文字以内で入力してください")
 
 	ErrRoomExpired              = errors.New("開始期限が切れたためルームを閉じました")
@@ -177,10 +179,25 @@ type Room struct {
 type Session struct {
 	Token   string
 	UserID  string
-	Name    string
 	Created time.Time
 
+	// 表示名は入室と閲覧が別のロックで行うため、専用のロックで守る。
+	nameMu sync.RWMutex
+	name   string
+
 	lastSeen time.Time
+}
+
+func (s *Session) Name() string {
+	s.nameMu.RLock()
+	defer s.nameMu.RUnlock()
+	return s.name
+}
+
+func (s *Session) setName(name string) {
+	s.nameMu.Lock()
+	defer s.nameMu.Unlock()
+	s.name = name
 }
 
 // sortedSeats は席順をID順に安定化する。呼び出し側が r.mu を持つ。
@@ -407,7 +424,7 @@ func (r *Room) viewerMap(sess *Session, isHost bool, mode ViewMode, claimable, c
 	}
 	if sess != nil {
 		v["user_id"] = sess.UserID
-		v["user_name"] = sess.Name
+		v["user_name"] = sess.Name()
 	}
 	return v
 }

@@ -51,11 +51,11 @@ func (s *Server) receiverAuthMiddleware() gin.HandlerFunc {
 			token = strings.ReplaceAll(c.GetHeader("Authorization"), "Bearer ", "")
 		}
 		if token == "" {
-			c.AbortWithStatus(http.StatusUnauthorized)
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "トークンがありません"})
 			return
 		}
 		if !util.IsValidReceiver(s.secretKey, token) {
-			c.AbortWithStatus(http.StatusUnauthorized)
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "トークンが無効です"})
 			return
 		}
 		c.Next()

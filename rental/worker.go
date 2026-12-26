@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -217,6 +218,13 @@ func (w *worker) dialURL() string {
 
 func (w *worker) run() {
 	defer w.mgr.removeWorker(w.seat, w)
+	// 1席の不具合で他の試合まで停止させない。
+	defer func() {
+		if v := recover(); v != nil {
+			slog.Error("レンタルAIの処理中にpanicが発生しました", "room", w.room.ID, "error", v, "stack", string(debug.Stack()))
+			w.setState("failed", "レンタルAIが内部エラーで停止しました")
+		}
+	}()
 	if err := w.mgr.preflight(w.ctx, w.room.ID); err != nil {
 		if w.ctx.Err() == nil {
 			slog.Warn("レンタルAIの応答確認に失敗しました", "room", w.room.ID, "error", err)
@@ -287,11 +295,26 @@ func (w *worker) handle(p *packetIn) {
 		w.mu.Lock()
 		w.finished = true
 		w.mu.Unlock()
+		w.mgr.budget.EndMatch(w.room.ID)
 		w.setState("finished", "")
 		return
 	}
 
+	w.observe(p)
+
+	if p.Request == "INITIALIZE" {
+		w.setState("playing", "")
+	}
+	if !actionRequests[p.Request] {
+		return
+	}
+	w.act(p.Request)
+}
+
+// observe はパケットの内容を取り込む。panic してもロックが残らないよう defer で解放する。
+func (w *worker) observe(p *packetIn) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	if p.Request == "INITIALIZE" {
 		w.history = nil
 	}
@@ -315,15 +338,6 @@ func (w *worker) handle(p *packetIn) {
 	if p.Request == "INITIALIZE" {
 		w.started = true
 	}
-	w.mu.Unlock()
-
-	if p.Request == "INITIALIZE" {
-		w.setState("playing", "")
-	}
-	if !actionRequests[p.Request] {
-		return
-	}
-	w.act(p.Request)
 }
 
 func (w *worker) isStarted() bool {
@@ -382,6 +396,7 @@ func (w *worker) act(request string) {
 	deadline := time.Now().Add(time.Duration(actionMs) * time.Millisecond)
 	if !degraded {
 		err := w.mgr.providerError()
+		cached := err != nil
 		var out *genOutput
 		if err == nil {
 			candidates := w.targets(request)
@@ -422,11 +437,20 @@ func (w *worker) act(request string) {
 				}
 				w.sendResponse(speech, validNote(note))
 			} else {
-				w.sendResponse(validTarget(out.target, w.targets(request), request, &setting), validNote(out.note))
+				candidates := w.targets(request)
+				target := strings.TrimSpace(out.target)
+				// 候補外の応答は代替行動になるため、自分を選ばせない。
+				if !slices.Contains(candidates, target) && len(candidates) > 0 && !(request == "ATTACK" && setting.AttackVote.AllowNoTarget && target == "None") {
+					target = w.pickFallback(candidates)
+				}
+				w.sendResponse(validTarget(target, candidates, request, &setting), validNote(out.note))
 			}
 			return
 		}
-		w.mgr.recordProviderError(err)
+		// 共有済みの障害を記録し直すと、停止期限が延び続ける。
+		if !cached {
+			w.mgr.recordProviderError(err)
+		}
 		msg := rentalErrorMessage(err)
 		state := "playing"
 		if degraded {
@@ -456,7 +480,19 @@ func (w *worker) act(request string) {
 		w.send("None")
 		return
 	}
-	w.send(cands[rand.Intn(len(cands))])
+	w.send(w.pickFallback(cands))
+}
+
+// pickFallback は代替の対象を選ぶ。自己投票が許可されていても、他に候補があれば自分は選ばない。
+func (w *worker) pickFallback(candidates []string) string {
+	w.mu.Lock()
+	self := agentName(w.info.Agent)
+	w.mu.Unlock()
+	others := slices.DeleteFunc(slices.Clone(candidates), func(name string) bool { return name == self })
+	if len(others) > 0 {
+		candidates = others
+	}
+	return candidates[rand.Intn(len(candidates))]
 }
 
 // reserveCall は再試行も含めて席ごとの回数と共有予算を消費する。

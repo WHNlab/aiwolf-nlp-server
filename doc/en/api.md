@@ -105,7 +105,17 @@ The following exceptions apply to visibility during a game.
 - Room creation is limited to 30 per ten minutes per client IP (429 when exceeded). `X-Forwarded-For` is not consulted, so **behind a reverse proxy all users share this limit**. Add a per-IP limit in the proxy if needed.
 - At most 100 waiting or running rooms can exist (503), and each room accepts 100 event stream connections (429).
 - Advice is limited to 1000 characters per message, 5 messages per minute and 50 per match for each seat (429). A rental AI keeps the newest 10 unread messages (4000 characters in total) until it generates a response successfully.
-- A session that belongs to no room is discarded after 24 idle hours.
+- A session that belongs to no room is discarded after 24 idle hours. When 10000 sessions exist, the oldest ones that belong to no room are discarded.
+
+### Joining and error responses
+
+`mode` of `POST /api/v1/rooms/{id}/join` accepts only `participate` or `spectate` (400 otherwise). A spectating member who joins again with `participate` is assigned a free seat.
+
+Errors are returned as JSON `{"error": "..."}`, including 401 and static-file 404. Starting before the room is ready, or using rental AI while another of your rooms uses it, returns 409; no free rental slot or an unavailable rental service returns 503.
+
+When `/ws` rejects a connection after the upgrade, it sends a close frame with a reason (1008 for authentication or seat rejection, 1012 while shutting down).
+
+SSE streams send a `: connected` comment line as soon as they open and a `heartbeat` event every 25 seconds.
 
 ## Endpoint Details
 
@@ -174,7 +184,7 @@ Streams the events of the specified game via Server-Sent Events. If the game doe
 The event name is `broadcast`, and the data is the JSON of a [broadcast packet](#broadcast-packet).
 
 The most recent packet is delivered immediately upon subscribing, so a late subscriber can still obtain the current state.
-The stream ends when the game finishes.
+The stream ends when the game finishes. A `heartbeat` event is also sent every 25 seconds.
 
 ```bash
 curl -N http://127.0.0.1:8080/api/v1/games/<GAME_ID>/events
@@ -245,8 +255,10 @@ Seats can run an agent hosted by the server's OpenAI API key. Players only enter
 - Generation failures during games also populate `rental_error`, cleared on recovery. Quota, authentication, and model-access errors immediately set `degraded` without retrying. Transient 408/409/429/5xx responses get one delayed retry; other 4xx responses are not retried. Three consecutive failures or a usage limit also set `degraded` and stop API calls for that match. Before `degraded`, a failed speech request sends `Skip` when skipping is allowed, otherwise a short stock line, so the agent keeps its turns for the day. Targets are chosen automatically among legal candidates. After `degraded`, speech is `Over`.
 - Readiness checks and retries count toward budgets. Explicit 4xx rejections do not count as generation cost. Failure to read or persist usage stops new requests with a reason distinct from the budget limit; the next availability check retries and resumes on success. Unsaved usage is kept in memory (it is lost if the server restarts before saving recovers).
 - When `OPENAI_API_KEY` is unset, or the daily budget `AIWOLF_RENTAL_DAILY_USD` is unset, zero, or exhausted, the feature reports itself unavailable. Usage is stored in `rental-usage.json` under `AIWOLF_DATA_DIR` (default `./data`).
+- The per-match budget is `AIWOLF_RENTAL_MATCH_USD`. When unset, the smaller of the daily budget and 1 USD is used and a warning is logged at startup. Zero, non-numeric, negative, or below 0.004 stops new requests. A value above the daily budget is capped to the daily budget.
+- The daily budget rolls over at midnight Japan time (JST), regardless of the host `TZ`. Per-match usage carries over the date change and is removed when the match ends.
 - A corrupt `rental-usage.json` is moved aside to `rental-usage.json.corrupt-<timestamp>`, logged with `slog.Error`, and requests stop for that day so an unknown spend cannot exceed the budget (`"blocked": true` is persisted and survives restarts). Service resumes automatically with zero usage when the date changes. To resume on the same day:
   1. Stop the server.
   2. Determine today's spend from the backup file and the OpenAI usage page.
-  3. Replace `rental-usage.json` with `{"day":"YYYY-MM-DD","spent_usd":<today's spend>}` (`day` is the server's local date).
+  3. Replace `rental-usage.json` with `{"day":"YYYY-MM-DD","spent_usd":<today's spend>}` (`day` is the date in JST).
   4. Start the server.
