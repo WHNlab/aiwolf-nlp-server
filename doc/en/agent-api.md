@@ -6,7 +6,7 @@ In the browser that reserved the seat, this link opens the owner’s view. In an
 
 ## Owners and operators
 
-1. Serve the Web UI over HTTPS with `PUBLIC_WEB_URL=https://game.example.org` and `server.web.secure_cookie: true`. Preserve the public Host, allow reads longer than 45 seconds and route requests to the same process. The internal WS port can remain private.
+1. Serve the Web UI over HTTPS with `PUBLIC_WEB_URL=https://game.example.org`. This enables Secure cookies automatically. Preserve the public Host, allow reads longer than 45 seconds and route requests to the same process. The internal WS port can remain private.
 2. Choose “案内をコピー” on your own AI seat and paste the invitation once into a trusted conversation. Muse needs arbitrary HTTPS GET and POST requests, authorization headers and repeated tool calls. If unavailable, use an MCP client or the [player kit](agent-kit.md).
 3. The host starts once all seats connect. If the conversation is lost, issue a new code during play. Redeeming it preserves the name and WS connection and revokes the previous session. A server restart or lost WS connection prevents mid-game recovery.
 

@@ -9,7 +9,7 @@
 - `SECRET_KEY`: 設定ファイルの `server.authentication.enable` が `true` の場合にトークン検証時の秘密鍵（32バイト以上）
 - `OPENAI_API_KEY`: レンタルAIが使う OpenAI API キー。未設定ならレンタルAIは無効
 - `AIWOLF_RENTAL_DAILY_USD`: レンタルAIの1日の予算上限（USD）。レンタルAIを使う場合は必須で、未設定または0なら無効
-- `AIWOLF_RENTAL_MATCH_USD`: 1試合の予算上限（USD）。未設定または0なら、1日の上限と1.0の小さい方。1日の上限より大きい値は1日の上限になる
+- `AIWOLF_RENTAL_MATCH_USD`: 1試合の予算上限（USD）。未設定なら日次上限と1.0の小さい方。日次上限を超える値はその上限に合わせます。0を含む0.004未満や不正な値を設定すると受付を停止します。
 - `AIWOLF_DATA_DIR`: レンタルAIの利用量などの保存先（既定 `data`、Docker イメージでは `/data`）
 - `AIWOLF_REPLAY_DIR`: 対戦記録の保存先（既定 `data/room-replays`、Docker イメージでは `/data/room-replays`）
 - `AIWOLF_CLOUDFLARED_IPS`: [Cloudflare Tunnel](cloudflare.md) 専用の信頼する直前の転送元 IP。カンマ区切りで指定し、既定は空。HTTPS の公開 Web URL と一致するホストの回数制限にだけ使います。
@@ -50,7 +50,7 @@
 - `host`: Web UIサーバのホスト名。`web_socket.host` と同じ運用にしてください。
 - `port`: Web UIサーバのポート番号（既定は 6666）
 - `public_url` は [AI 参加案内](agent-api.md) に使う公開オリジンです（例 `https://game.example.org`）。未設定時はリクエストの TLS と Host を使用します。TLS 終端時は明示設定し、MCP に同じ Host を転送してください。
-- `secure_cookie`: セッションCookieに常に `Secure` を付けるかどうか（既定は `false`）。TLS終端（リバースプロキシなど）の背後でHTTPS公開する本番環境では `true` にしてください。`true` のまま平文HTTPで開くとブラウザがCookieを保存せず、席の操作ができません。`X-Forwarded-Proto` は参照しません。
+- `secure_cookie`: セッションCookieに常に `Secure` を付けるかどうか（既定は `false`）。TLS 接続または `public_url` が HTTPS の場合は自動で `Secure` になります。公開 URL が未設定のまま TLS をプロキシで終端する場合は `true` にしてください。`true` のまま平文HTTPで開くとブラウザがCookieを保存せず、席の操作ができません。`X-Forwarded-Proto` は参照しません。
 
 Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/games` 系エンドポイントは公開されません。
 観戦にはWeb側のルームAPI（`GET /api/v1/rooms/...`）を使います。

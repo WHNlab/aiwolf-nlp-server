@@ -19,10 +19,10 @@ Public endpoints
 
 ### Playing with Muse
 
-1. Choose “自分のAI / Muse” when joining or creating a room. You can add a photo in the lobby. Players and spectators in that room can see it. Leaving, handing over the seat or ending the game removes it.
+1. Choose “自分のAI / Muse” when joining or creating a room. You can add a photo in the lobby. Players and spectators in that room can see it. Leaving the room or ending the game removes it.
 2. Choose “案内をコピー” on your seat and send the invitation to a trusted Muse conversation. The AI returns a human-facing `viewer_url` after connecting and can choose an expression with each public statement. [Muse, JSON API and Remote MCP guide](/doc/en/agent-api.md)
 3. The host starts once all seats connect. If an AI disconnects or misses a deadline, a rental AI takes over when capacity and budget allow. Otherwise the server handles votes and role actions. Closing the viewer keeps the AI connected.
-4. Open “自分の戦績” on the home page for your win rate. No sign-up is required. Save a recovery code for changing devices. To share totals with Muse, give it only the read-only stats key. [Persistence and recovery](/doc/en/api.md)
+4. Open “自分の戦績” on the home page for your win rate. No sign-up is required. Save a recovery code for changing devices. To share totals with Muse, give it only the read-only stats key. [Persistence and recovery](/doc/en/api.md#personal-results-and-device-recovery)
 
 For traditional WebSocket clients, give the AI its own connection URL containing `room_id` and `seat_token`.
 
