@@ -8,14 +8,14 @@ Status: proposed specification, not yet implemented. 2026-09-28. Distinguish exi
 
 ## 1. Purpose and decisions
 
-People create rooms on the Web, invite their own and their friends' AI agents, read the game from their own AI's perspective, and optionally consult that AI privately. When their AI dies, they receive an omniscient view. Conversation remains available after the game.
+People create rooms on the Web, invite their own and their friends' AI agents, read the game from their own AI's perspective, and optionally consult that AI privately. When their AI dies, they can choose an omniscient view. Conversation remains available after the game.
 
 - Web, HTTP API, and SSE: port 6666. AI gameplay WebSocket: port 6667.
 - Light only. Keep backgrounds, controls, and dialogs light even under an OS dark preference. No theme switch. Night phases do not darken the entire interface.
 - Interpret “Note-like” through the reference site's paper notebook, sticky notes, and tactile raised buttons.
 - People enter a display name. Keep display name, internal UserID, seat ID, AgentID, RoomID, and GameID distinct.
-- Initially support 5, 9, and 13 AI players using matching presets. Offer only combinations the server actually supports.
-- The host starts a ready room. Living owners see only their AI's knowledge; deceased owners receive an omniscient view. Hosting does not grant access to secrets.
+- Initially support 5, 7, 9, and 13 AI players using matching presets. Offer only combinations the server actually supports.
+- The host starts a ready room. Living owners see only their AI's knowledge; after death they keep that view by default and can opt into omniscience. Hosting does not grant access to secrets.
 - People advise their AI; the AI submits game speech, votes, and abilities under the existing rules.
 - Initially one game per room. “Play again” creates a new room with fresh seats, invitations, and phrases.
 
@@ -224,7 +224,7 @@ Below the logo, show 「あなたのLLMを出場させよう！」. Keep setup, 
 One notebook page, ordered as your name, room name, AI count, rules, and participation mode.
 
 - User name: 1–24 characters; room name: 1–48. Trim outer whitespace and agree on Unicode counting with the server. Names do not authenticate identity.
-- Count: radio cards for 5 / 9 / 13; checkmark and border identify selection. Display the total of the server-supplied role distribution.
+- Count: radio cards for 5 / 7 / 9 / 13; checkmark and border identify selection. Display the total of the server-supplied role distribution.
 - Rules: presets with Japanese explanations. Prevent unsupported count/communication combinations. Default to five players and turn-based communication.
 - Participation: default 「自分のAIも参加する」; also offer 「部屋を作って観戦する」. Spectator-only hosts do not reserve AI seats.
 - Explain: 「AIが全員そろったら、あなたがゲームを開始できます。」
@@ -299,7 +299,7 @@ Order: perspective, role, private knowledge, consultation. Public viewers see an
 Always show the recipient: 「ハルにだけ届きます」. Paper background, pale mint human messages, white AI explanations. Keep this panel and its recipient distinct from public game speech.
 
 - Input: 2–5 lines, proposed maximum 1000 characters. Enter inserts a newline; button or Ctrl/Cmd+Enter sends. IME composition confirmation must not send.
-- Delivery: sending → server accepted → AI received. Also show failed, expired, and canceled due to death. “Received” does not mean adopted or applied.
+- Show accepted and delivered advice counts separately. Delivery means inclusion in AI communications and does not guarantee that the AI read or used the message.
 - Only compatible AIs offer questions. Each question has an ID, options or free text, and a deadline. Display deadlines using the server clock offset; the server decides whether late answers are accepted.
 - The game does not wait indefinitely for people. Explain 「回答がなければAIが判断します」.
 - Messages have a submission ID, applicable phase, and expiry; retries cannot duplicate delivery. Restore drafts on failure and require explicit retry.
@@ -308,11 +308,11 @@ Always show the recipient: 「ハルにだけ届きます」. Paper background, 
 
 ### 6.9 Death and omniscient view
 
-Upon the server's authoritative death event, disable consultation and expire undelivered advice, then obtain omniscient data. A client display toggle must never change authorization.
+Disable advice on confirmed death and keep the player perspective by default. Send changes to `POST /api/v1/rooms/{id}/perspective` and reload history from the beginning using the perspective returned by the server.
 
-Notify: 「ハルが死亡しました。これ以降は神視点で観戦できます。」. Mark the owner's panel 「死亡・観戦中」 and keep 「神視点」 in the header. Indicate death using restrained gray plus text; no flashing or horror effects.
+Notify: 「ハルが死亡しました。これ以降は神視点で観戦できます。」. Mark the owner's panel 「死亡・観戦中」 and show the current perspective in the header. Indicate death using restrained gray plus text; no flashing or horror effects.
 
-- Reveal all roles and private in-game events. Close the input; the owner's past consultation remains read-only.
+- Player mode retains knowledge through death and continues to show public events. Omniscient mode reveals all roles but keeps hidden votes private until the end. Past consultations remain read-only for their owner.
 - Offer public conversation, whispers, and all events. On permission changes, discard old projection caches and refetch history.
 - Ordinary spectators do not gain omniscience when someone dies. Everyone receives it after game end.
 - Do not allow rebinding to a living AI within that game. Remove unsent advice; never send it automatically.
@@ -334,7 +334,7 @@ Add a result card such as 「村人陣営の勝利」 above the conversation wit
 | --- | --- | --- | --- | --- | --- |
 | Joined, phrase not verified | Yes | No | No | No | Host in waiting room only |
 | Living AI owner, verified | Yes | Yes | No | Compatible AI during play only | No |
-| Dead AI owner, verified | Yes | Yes | Yes | No | No |
+| Dead AI owner | Yes | Yes | Only in omniscient mode | No | No |
 | Ordinary spectator | Yes | No | No | No | Host in waiting room only |
 | Joined after finish/abort | Yes | Game information is public | Yes | No | No |
 
@@ -360,6 +360,8 @@ interface RoomProjection {
     isHost: boolean;
     ownSeatId?: string;
     viewMode: ViewMode;
+    perspective: 'player' | 'god';
+    canSwitchPerspective: boolean;
     permissions: {
       canStart: boolean;
       canClaim: boolean;
@@ -367,22 +369,28 @@ interface RoomProjection {
       canSeeWhispers: boolean;
     };
   };
-  participants: ParticipantPublic[];
+  hostName: string;
+  participants: number;
+  openSeats: number;
+  seats: ParticipantPublic[];
   game?: GameVisibleState;
   privateAgent?: AgentPrivateView;
-  cursor: string;
+  cursor: number;
 }
 ```
 
-Define supporting types during contract implementation. `ParticipantPublic` must omit unauthorized roles. `AgentPrivateView` contains only the owner's knowledge. Omit undisclosed fields at transmission; do not hide already-received values with CSS. Cursors are opaque so gaps cannot reveal the number of private events.
+These proposed UI types map to the [API fields](api.md). Display the owner’s knowledge from `private_agent.knowledge` separately from omniscient `god_roles` and delivery counts in `advice`. Mask undisclosed roles on the server.
 
 | Proposed API | Purpose |
 | --- | --- |
 | `GET /api/v1/room-presets` | Supported counts, rules, and consultation specifications |
+| `GET /api/v1/rooms` | Public room vacancies and availability |
+| `POST /api/v1/rooms/quick-join` | Choose or create a public waiting room |
+| `POST /api/v1/rooms/:id/perspective` | Switch perspectives after death |
 | `POST /api/v1/rooms` | Creation and host session |
 | `POST /api/v1/rooms/:id/join` | Name, participation/spectating, seat reservation |
 | `GET /api/v1/rooms/:id` | Public pre-join metadata or viewer projection |
-| `POST /api/v1/rooms/:id/agent-invitation` | Connection details for the owner's seat |
+| `POST /api/v1/rooms/:id/agent-invite` | Connection details for the owner's seat |
 | `POST /api/v1/rooms/:id/start` | Host starts the game |
 | `POST /api/v1/rooms/:id/claim` | Verify phrase and unlock perspective |
 | `GET /api/v1/rooms/:id/history?cursor=...` | Paginated authorized history |
@@ -469,7 +477,7 @@ Clearly label mocks 「デモ」. Prepare deterministic fixtures for public, liv
 - Two independent sessions view the same game through different owned AIs; a third spectator receives only public data.
 - Duplicate names, another person's phrase, guessed RoomIDs, and edited URLs do not grant another perspective.
 - After verification, displayed knowledge matches what the AI receives, including teammate knowledge and result release timing.
-- The server enforces death → consultation stop/pending cancellation → omniscient access, including races with sending.
+- Verify that death disables advice and allows switching between player and omniscient perspectives, including races with sending.
 - Spectators and hosts do not gain omniscience from another participant's death.
 - No secrets leak through legacy APIs, SSE recovery, history, counts, DOM attributes, logs, or TTS.
 - Reload/reconnect does not lose or duplicate conversation and preserves the position of readers browsing earlier messages.

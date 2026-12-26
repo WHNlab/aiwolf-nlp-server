@@ -69,7 +69,10 @@ func (s *Server) buildWebRouter() *gin.Engine {
 	rooms := api.Group("/rooms")
 	rooms.GET("", s.handleListRooms)
 	createLimit := newIPRateLimiter(createRoomLimit, createRoomWindow)
-	rooms.POST("", s.checkOrigin(), requireJSON(), createLimit.middleware(), s.handleCreateRoom)
+	rooms.POST("", s.checkOrigin(), requireJSON(), createLimit.middleware(room.ErrCreateRateLimited.Error()), s.handleCreateRoom)
+	quickLimit := newIPRateLimiter(10*createRoomLimit, createRoomWindow)
+	rooms.POST("/quick-join", s.checkOrigin(), requireJSON(), quickLimit.middleware("クイック参加の要求が多すぎます。しばらく待ってから参加してください"), s.handleQuickJoin(createLimit))
+	rooms.POST("/:id/perspective", s.checkOrigin(), requireJSON(), s.handlePerspective)
 	rooms.POST("/:id/join", s.checkOrigin(), requireJSON(), s.handleJoinRoom)
 	rooms.POST("/:id/leave", s.checkOrigin(), requireJSON(), s.handleLeaveRoom)
 	rooms.POST("/:id/close", s.checkOrigin(), requireJSON(), s.handleCloseRoom)
@@ -123,10 +126,10 @@ func (l *ipRateLimiter) allow(ip string) bool {
 	return true
 }
 
-func (l *ipRateLimiter) middleware() gin.HandlerFunc {
+func (l *ipRateLimiter) middleware(message string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !l.allow(c.RemoteIP()) {
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "ルームの作成が多すぎます。しばらく待ってから作成してください"})
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": message})
 			return
 		}
 		c.Next()
@@ -159,6 +162,8 @@ func (s *Server) serveStatic(c *gin.Context, fsys fs.FS, path string) {
 		c.Data(http.StatusOK, "text/javascript; charset=utf-8", data)
 	case strings.HasSuffix(path, ".svg"):
 		c.Data(http.StatusOK, "image/svg+xml", data)
+	case strings.HasSuffix(path, ".webp"):
+		c.Data(http.StatusOK, "image/webp", data)
 	case strings.HasSuffix(path, ".png"):
 		c.Data(http.StatusOK, "image/png", data)
 	case strings.HasSuffix(path, ".webmanifest"):
@@ -221,8 +226,8 @@ var errorStatuses = []struct {
 }{
 	{http.StatusNotFound, []error{room.ErrRoomNotFound}},
 	{http.StatusForbidden, []error{room.ErrNotHost, room.ErrNotAllowed, room.ErrSeatNotClaimable}},
-	{http.StatusConflict, []error{room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired, room.ErrNotReady, room.ErrRentalInUse}},
-	{http.StatusTooManyRequests, []error{room.ErrAdviceRateLimited, room.ErrAdviceLimit}},
+	{http.StatusConflict, []error{room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired, room.ErrNotReady, room.ErrNotRunning, room.ErrRentalInUse}},
+	{http.StatusTooManyRequests, []error{room.ErrCreateRateLimited, room.ErrAdviceRateLimited, room.ErrAdviceLimit}},
 	{http.StatusUnauthorized, []error{room.ErrInvalidPhrase, room.ErrInvalidToken}},
 	{http.StatusServiceUnavailable, []error{room.ErrTooManyRooms, room.ErrTooManyUserRooms, room.ErrRentalUnavailable, room.ErrRentalSlots, room.ErrShuttingDown, rental.ErrNoWorkers, rental.ErrUnavailable}},
 }
@@ -258,6 +263,7 @@ func (s *Server) handleRoomPresets(c *gin.Context) {
 			}
 		}
 	}
+	defaultCount := s.roomManager.DefaultAgentCount()
 	presets := []map[string]any{}
 	for _, n := range counts {
 		roles := map[string]int{}
@@ -270,6 +276,7 @@ func (s *Server) handleRoomPresets(c *gin.Context) {
 		}
 		presets = append(presets, map[string]any{
 			"agent_count": n,
+			"is_default":  n == defaultCount,
 			"roles":       roles,
 			"mode":        mode,
 		})
@@ -349,7 +356,7 @@ func (s *Server) handleJoinRoom(c *gin.Context) {
 		jsonError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, r.Project(sess))
+	c.JSON(http.StatusOK, r.ProjectWithPrivate(sess))
 }
 
 func (s *Server) handleLeaveRoom(c *gin.Context) {
@@ -391,7 +398,7 @@ func (s *Server) handleStartRoom(c *gin.Context) {
 		jsonError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, r.Project(sess))
+	c.JSON(http.StatusOK, r.ProjectWithPrivate(sess))
 }
 
 func (s *Server) handleGetRoom(c *gin.Context) {
@@ -401,8 +408,7 @@ func (s *Server) handleGetRoom(c *gin.Context) {
 		return
 	}
 	sess, _ := s.session(c)
-	out := r.Project(sess)
-	out["private_agent"] = r.PrivateView(sess)
+	out := r.ProjectWithPrivate(sess)
 	c.JSON(http.StatusOK, out)
 }
 
@@ -561,4 +567,48 @@ func (s *Server) handleUpdateRental(c *gin.Context) {
 func (s *Server) handleRentalCapabilities(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, s.roomManager.RentalCapabilities())
+}
+
+func (s *Server) handleQuickJoin(limit *ipRateLimiter) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var p room.QuickJoinParams
+		if c.ShouldBindJSON(&p) != nil {
+			jsonError(c, room.ErrInvalidInput)
+			return
+		}
+		sess, _ := s.session(c)
+		r, result, err := s.roomManager.QuickJoin(sess, p, func() bool { return limit.allow(c.RemoteIP()) })
+		if err != nil {
+			if errors.Is(err, room.ErrRentalInUse) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			jsonError(c, err)
+			return
+		}
+		out := r.ProjectWithPrivate(sess)
+		out["quick_join"] = gin.H{"result": result}
+		c.JSON(http.StatusOK, out)
+	}
+}
+
+func (s *Server) handlePerspective(c *gin.Context) {
+	r := s.roomParam(c)
+	if r == nil {
+		jsonError(c, room.ErrRoomNotFound)
+		return
+	}
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	if c.ShouldBindJSON(&body) != nil {
+		jsonError(c, room.ErrInvalidInput)
+		return
+	}
+	sess, _ := s.session(c)
+	if err := s.roomManager.SetPerspective(r, sess, body.Mode); err != nil {
+		jsonError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, r.ProjectWithPrivate(sess))
 }

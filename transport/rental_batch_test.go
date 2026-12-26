@@ -15,8 +15,10 @@ type webBatchRentalDriver struct {
 	seats map[*room.Seat]string
 }
 
-func (d *webBatchRentalDriver) Available() (bool, string) { return len(d.seats) < 5, "" }
-func (d *webBatchRentalDriver) AvailableSlots() int       { return 5 - len(d.seats) }
+func (d *webBatchRentalDriver) Available() (bool, string) {
+	return len(d.seats) < room.MaxRentalSlots, ""
+}
+func (d *webBatchRentalDriver) AvailableSlots() int { return room.MaxRentalSlots - len(d.seats) }
 func (d *webBatchRentalDriver) Attach(_ *room.Room, seat *room.Seat, name, _ string, _ func(string, string)) error {
 	d.seats[seat] = name
 	return nil

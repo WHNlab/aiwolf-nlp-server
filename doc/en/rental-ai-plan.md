@@ -15,7 +15,7 @@ Players rent an AI seat from their browser using the operator's OpenAI API accou
 - Allow editing and cancellation while waiting; freeze the SKILL at game start. Existing private advice remains available during the game.
 - An explicit “Save on this device” action stores the name and SKILL draft for reuse. Cross-account/device sharing is a later feature.
 - Games continue after the browser closes. The same browser can return to its seat. Recovery of running games after a server restart remains outside the current system's scope; paid inference must not restart for a game that no longer exists.
-- Initially enable rentals for five-player, turn-based rooms. Expand to nine/thirteen players and freeform games after concurrency and latency tuning. Preserve existing external-agent support.
+- Initially enable rentals for five-player, turn-based rooms. Expand to seven/nine/thirteen players and freeform games after concurrency and latency tuning. Preserve existing external-agent support.
 - This is an operator-funded trial feature. Player billing and payment collection are outside this implementation.
 
 ## 2. UI
@@ -49,7 +49,7 @@ Per-seat worker → Allowed input extraction → OpenAI Responses API
 - Use a reservation generation and exclusive attachment to prevent duplicate workers, external-agent replacement races, and concurrent starts. Roll back the seat, worker, and budget reservation together on failure.
 - Handle `NAME` immediately in code. Initialization, day updates, notifications, and completion only update local state. Only response-requiring TALK/WHISPER/VOTE/DIVINE/GUARD/ATTACK requests invoke the API.
 - Continue reading the WS while inference runs. Cancel stale inference on replacement requests, connection checks, death, or completion, and never send a late result as the next action.
-- Do not feed the Web spectator history into the worker: dead owners receive omniscient Web views. Build private seat state from the regular agent protocol instead.
+- Do not feed the Web spectator history into the worker: dead owners can select omniscient Web views. Build private seat state from the regular agent protocol instead.
 
 ## 4. API and state proposal
 
@@ -103,7 +103,7 @@ An agent may still disclose its own SKILL or known role through generated speech
 
 The model page lists $0.20 per million input tokens and $1.20 per million output tokens. Match cost depends on supplied history, generated/reasoning tokens, and match length; do not promise a fixed match price before measurement. [Model pricing](https://developers.openai.com/api/docs/models/gpt-5.6-luna)
 
-- Proposed limits: one concurrent seat per user, five workers globally, 60 API attempts per seat and 200 per match, including retries. Cap each input at 8,000 tokens and output at 1,024 tokens.
+- Proposed limits: one concurrent room per user, three workers globally, 60 API attempts per seat and 200 per match, including retries. Cap each input at 8,000 tokens and output at 1,024 tokens.
 - Preserve important state, own results, and voting history structurally while trimming dialogue to fit. Divination and medium results, executions, attacks, and votes are accumulated per day from only what the server sent to this seat (only the final round of a revote; attack votes for werewolves only). When the input limit is exceeded, own results outlive dialogue history. Summaries never become privileged instructions. Initial history management uses no separate LLM calls.
 - Reserve worker capacity throughout waiting and play. Waiting reservations expire after ten minutes unless explicitly extended; release on leaving, closing, or completion. (The ten-minute expiry is implemented; explicit extension is not.)
 - Require operator-configured daily and match budgets before enabling public rentals. Missing credentials or budgets make the feature unavailable.
@@ -124,7 +124,7 @@ The model page lists $0.20 per million input tokens and $1.20 per million output
 
 Implementation acceptance criteria:
 
-- Five rentals can prepare, start, and finish entirely through the browser; mixed external/rental games follow normal rules.
+- Three rentals can be prepared in the browser and complete a game with external agents under normal rules.
 - Waiting, rerendering, duplicate clicks, and browser reconnection do not duplicate seats or API calls.
 - Other-seat secrets and credentials never enter input DTOs, responses, SSE, or public replays.
 - Injection through SKILL, speech, or advice cannot bypass operation permissions, action type, legal targets, or call budgets.

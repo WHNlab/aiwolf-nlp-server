@@ -21,12 +21,13 @@ import (
 
 // Manager はルーム・セッション・席トークンを管理し、ゲームの生成とイベント記録を担う。
 // 既存の待機部屋とは別経路で、seat_token 付き接続のみをここに流す。
-// ロック順: Manager.mu（セッション・購読・seatConns）→ Room.mu（ルーム状態）。
+// ロック順: quickMu → rentalMu または drainMu → Manager.mu → Room.mu。
 type Manager struct {
 	base       model.Config // サーバ起動時の設定。ルームごとに人数だけ差し替えたコピーを使う。
 	newObserve func() observer.GameObserver
 	rental     atomic.Value // RentalDriver。r.mu 内でも安全に読むためatomicにする
-	rentalMu   sync.Mutex   // レンタル席の可否確認と確保を直列化する。常に最外側で取る。
+	quickMu    sync.Mutex
+	rentalMu   sync.Mutex // レンタル席の可否確認と確保を直列化する。
 	mu         sync.Mutex
 	rooms      map[string]*Room
 	archiveDir string
@@ -94,17 +95,29 @@ func (m *Manager) RentalCapabilities() map[string]any {
 	d := m.rentalDriver()
 	ok, reason := false, "レンタルAIは現在利用できません"
 	slots := 0
-	if d != nil {
+	full := false
+	if capacity, okCapacity := d.(interface {
+		Capacity() (bool, string, int, bool)
+	}); okCapacity {
+		ok, reason, slots, full = capacity.Capacity()
+	} else if d != nil {
 		ok, reason = d.Available()
-		if capacity, hasCapacity := d.(interface{ AvailableSlots() int }); hasCapacity && ok {
+		if capacity, hasCapacity := d.(interface{ AvailableSlots() int }); hasCapacity {
 			slots = capacity.AvailableSlots()
+			full = slots == 0 && (ok || reason == "")
+			if full {
+				ok = false
+			}
 		}
 	}
 	if m.base.Game.Talk.Duration != nil || m.base.Game.Whisper.Duration != nil {
 		ok, reason = false, "ターン制のルームのみレンタルAIに対応しています"
 		slots = 0
+		full = false
 	}
 	return map[string]any{
+		"total_slots":      MaxRentalSlots,
+		"full":             full,
 		"available":        ok,
 		"available_slots":  slots,
 		"reason":           reason,
@@ -215,6 +228,10 @@ func normalizeRentalProfile(name, skill string) (string, string, error) {
 
 // CreateRoom は部屋を作り、作成者をホストとして登録する。
 func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
+	return m.createRoom(sess, p, nil)
+}
+
+func (m *Manager) createRoom(sess *Session, p CreateParams, allowCreate func() bool) (*Room, error) {
 	if m.isShuttingDown() {
 		return nil, ErrShuttingDown
 	}
@@ -244,16 +261,6 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 
 	m.startSweeper()
 	m.pruneExpired()
-	m.mu.Lock()
-	if m.activeRoomsLocked() >= maxActiveRooms {
-		m.mu.Unlock()
-		return nil, ErrTooManyRooms
-	}
-	if m.userActiveRoomsLocked(sess.UserID) >= maxActiveRoomsPerUser {
-		m.mu.Unlock()
-		return nil, ErrTooManyUserRooms
-	}
-	sess.setName(p.UserName)
 	r := &Room{
 		ID:        newRoomID(),
 		Name:      p.RoomName,
@@ -270,9 +277,6 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 		settings:  settings,
 		manager:   m,
 	}
-	m.rooms[r.ID] = r
-	m.mu.Unlock()
-
 	// レンタル可否の確認はr.mu取得前に行う（m.muとのロック順を守るため）。
 	// rentalMuは確認→席確保→Attachまで保持し、同時利用枠の競合を防ぐ。
 	// r.Configとr.AgentCntは生成時に確定し以後変わらない。
@@ -281,59 +285,54 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 		defer m.rentalMu.Unlock()
 	}
 	if p.Mode == "spectate" && p.AgentSource == "rental" {
-		m.mu.Lock()
-		delete(m.rooms, r.ID)
-		m.mu.Unlock()
 		return nil, ErrInvalidInput
 	}
 	switch p.AgentSource {
 	case "", "external":
 		if len(p.RentalAgents) != 0 {
-			m.mu.Lock()
-			delete(m.rooms, r.ID)
-			m.mu.Unlock()
 			return nil, ErrInvalidInput
 		}
 	case "rental":
 		if len(p.RentalAgents) == 0 {
 			p.RentalAgents = []RentalAgent{{Name: p.RentalName, Skill: p.RentalSkill}}
 		}
-		if len(p.RentalAgents) > p.AgentCount || len(p.RentalAgents) > 5 {
-			m.mu.Lock()
-			delete(m.rooms, r.ID)
-			m.mu.Unlock()
+		if len(p.RentalAgents) > p.AgentCount || len(p.RentalAgents) > MaxRentalSlots {
 			return nil, ErrInvalidInput
 		}
 		for i := range p.RentalAgents {
 			var err error
 			p.RentalAgents[i].Name, p.RentalAgents[i].Skill, err = normalizeRentalProfile(p.RentalAgents[i].Name, p.RentalAgents[i].Skill)
 			if err != nil {
-				m.mu.Lock()
-				delete(m.rooms, r.ID)
-				m.mu.Unlock()
 				return nil, err
 			}
 		}
 		if err := m.checkRentalUsable(r, sess.UserID); err != nil {
-			m.mu.Lock()
-			delete(m.rooms, r.ID)
-			m.mu.Unlock()
 			return nil, err
 		}
 		if slots, ok := m.rentalDriver().(interface{ AvailableSlots() int }); ok && slots.AvailableSlots() < len(p.RentalAgents) {
-			m.mu.Lock()
-			delete(m.rooms, r.ID)
-			m.mu.Unlock()
 			return nil, ErrRentalSlots
 		}
 	default:
-		m.mu.Lock()
-		delete(m.rooms, r.ID)
-		m.mu.Unlock()
 		return nil, ErrInvalidInput
 	}
 
+	m.mu.Lock()
+	if m.activeRoomsLocked() >= maxActiveRooms {
+		m.mu.Unlock()
+		return nil, ErrTooManyRooms
+	}
+	if m.userActiveRoomsLocked(sess.UserID) >= maxActiveRoomsPerUser {
+		m.mu.Unlock()
+		return nil, ErrTooManyUserRooms
+	}
+	if allowCreate != nil && !allowCreate() {
+		m.mu.Unlock()
+		return nil, ErrCreateRateLimited
+	}
+	sess.setName(p.UserName)
 	r.mu.Lock()
+	m.rooms[r.ID] = r
+	m.mu.Unlock()
 	member := &Member{UserID: sess.UserID, Name: p.UserName, IsHost: true, Joined: time.Now()}
 	r.Members[sess.UserID] = member
 	var rentalSeats []*Seat
@@ -428,7 +427,9 @@ func (m *Manager) ListRooms(status, query string) []map[string]any {
 		finished := r.Status == StatusFinished || r.Status == StatusAborted
 		if r.Public && ((status == "active" && active) || (status == "finished" && finished)) &&
 			(query == "" || strings.Contains(strings.ToLower(r.Name), query) || strings.Contains(strings.ToLower(r.ID), query)) {
+			participants, open := r.occupancy()
 			out = append(out, map[string]any{
+				"participants": participants, "open_seats": open, "joinable": open > 0, "mode": r.modeName(), "host_name": r.hostName(),
 				"room_id": r.ID, "name": r.Name, "status": r.Status,
 				"agent_count": r.AgentCnt, "connected": r.connectedCount(),
 				"day": r.day, "created_at": r.createdAt, "finished_at": r.finishedAt,

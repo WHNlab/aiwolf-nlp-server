@@ -35,7 +35,7 @@ func newBatchRentalManager(t *testing.T) (*Manager, *batchRentalDriver) {
 		t.Fatal(err)
 	}
 	m := NewManager(*cfg, nil)
-	d := &batchRentalDriver{max: 5, seats: map[*Seat]RentalAgent{}}
+	d := &batchRentalDriver{max: MaxRentalSlots, seats: map[*Seat]RentalAgent{}}
 	m.SetRentalDriver(d)
 	return m, d
 }
@@ -124,7 +124,7 @@ func TestCreateRoomRejectsBatchBeyondAvailableCapacity(t *testing.T) {
 	if len(driver.seats) != 3 || len(m.rooms) != 1 {
 		t.Fatalf("拒否後に席または部屋が増えました: workers=%d rooms=%d", len(driver.seats), len(m.rooms))
 	}
-	if cap := m.RentalCapabilities()["available_slots"]; cap != 2 {
+	if cap := m.RentalCapabilities()["available_slots"]; cap != 0 {
 		t.Fatalf("残り枠が正しくありません: %v", cap)
 	}
 }

@@ -92,7 +92,7 @@ test('過去のイベントが挿入されても再生位置は最後に表示�
   assert.equal(carryPosition(undefined, 0, next), 0);
 });
 
-test('観戦中の終了だけ末尾へ進め、終了試合を開いた場合は自動再生のままにする', () => {
+test('観戦中の終了だけ末尾へ進め、終了試合を開いただけなら末尾に進めない', () => {
   assert.equal(endedWhileWatching('running', 'finished'), true);
   assert.equal(endedWhileWatching('running', 'aborted'), true);
   assert.equal(endedWhileWatching('finished', 'finished'), false);

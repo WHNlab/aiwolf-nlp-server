@@ -324,6 +324,8 @@ export function stageHtml(room, events = [], options = {}) {
   }
   if (!connected) chips.push('<span class="tt-chip tt-chip-off">更新待ち</span>');
 
+  const speech = events.findLast(e => e.type === 'talk');
+  const speaker = speech && byIdx.get(speech.from_idx);
   const stageCls = ['tt-stage'];
   if (!connected) stageCls.push('is-off');
   if (animate) stageCls.push('is-fx');
@@ -335,6 +337,7 @@ export function stageHtml(room, events = [], options = {}) {
     <div class="tt-table" aria-hidden="true"><span class="tt-table-top"><span class="tt-table-motif">${PAW}</span></span></div>
     <span class="tt-prop tt-prop-plant" aria-hidden="true">${PLANT}</span>
     <span class="tt-prop tt-prop-mug" aria-hidden="true">${MUG}</span>
+    ${speaker ? `<button class="center-note" data-action="full-speech" data-seq="${Number(speech.seq)}"><b>${esc(seatName(speaker))} · 全文 ↗</b><span>${esc(speech.text)}</span></button>` : ''}
     <ol class="tt-seats">${lis}</ol>
     ${n === 0 ? '<p class="tt-empty">AIが着席するとここに表示されます</p>' : ''}
   </div>

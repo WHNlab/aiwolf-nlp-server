@@ -24,7 +24,7 @@ test('プリセットが無ければ作成を無効にして再試行を出す',
 
 // DOMなしで画面全体は動かせないため、登録順はソースで確認する。
 test('送信ハンドラは入力欄の初期化より先に登録する', async () => {
-  const app = await readFile(new URL('../static/app.js', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../static/cover.js', import.meta.url), 'utf8');
   const first = app.indexOf('  addRentalAgent();\n');
   for (const handler of ["$('#create-form').onsubmit", "$('#open-form').onsubmit"]) {
     assert.ok(app.indexOf(handler) > 0 && app.indexOf(handler) < first, handler);

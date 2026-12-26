@@ -67,6 +67,8 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:6667/api/v1/games
 | `GET /api/v1/room-presets` | 対応している人数・役職構成・通信方式の一覧 |
 | `GET /api/v1/rooms?status=active\|finished&q=検索語` | 公開ルームの一覧。`active`（既定）は待機・開始中・進行中、`finished` は終了・中断した対戦記録。新しい順に最大50件 |
 | `POST /api/v1/rooms` | ルームを作成する (body: `room_name`, `user_name`, `agent_count`, `mode`, `is_public`, `agent_source`, `rental_agents: [{name, skill}]`。従来の `rental_name` / `rental_skill` も利用可。公開が既定) |
+| `POST /api/v1/rooms/quick-join` | 公開ルームに参加または新規作成 |
+| `POST /api/v1/rooms/{id}/perspective` | 死亡後の視点を選択 |
 | `POST /api/v1/rooms/{id}/join` | 入室する (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`。mode=participate なら席を確保) |
 | `POST /api/v1/rooms/{id}/leave` | 待機中に退室する |
 | `POST /api/v1/rooms/{id}/close` | ホストが部屋を閉じる |
@@ -86,7 +88,23 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:6667/api/v1/games
 
 進行だけが変化した場合も SSE の `room` 更新が送られます。これは履歴 `seq` が増えない場合があります。翌日に公開される投票など、既存履歴の公開可否が変化したときは、日付・状態・視点の変更通知を受けて `GET /history` を cursor なしで再取得してください。cursor 指定は新しい seq のイベントだけを返します。
 
-視点 (`viewer.view_mode`) は `public` / `agent` / `omniscient` の3種類です。+ゲーム終了・中断後、または自分のAIが死亡した閲覧者は `omniscient` となり、役職・襲撃投票などを含む全情報が見えます。
+### 公開ルームとクイック参加
+
+`room-presets` は人数昇順で、5人（なければ最小人数）だけが `is_default: true` です。配布設定は5・7・9・13人です。ルームの一覧と詳細には `mode`、`host_name`（不明なら空文字列）、`participants`（所有者・管理者がいるか接続済みの席数）、`connected`（接続済みAI数）、`open_seats`（待機中の空席数、それ以外は0）が入ります。一覧の `joinable` は空席がある場合だけ真です。
+
+`POST /api/v1/rooms/quick-join` に `{"name":"ゆうき","agent_source":"external","agent_count":0}` を送ります。`name` は必須で24文字以内です。`agent_source` は既定の `external` または `rental`（5人・ターン制のみ、`rental_name` と `rental_skill` を指定可）です。人数は省略または0なら不問、指定すればその人数に限ります。
+
+期限内の公開待機室で本人の席を優先し、なければ空席が少ない順、同数なら作成が古い順に参加します。空きがなければ指定または既定の人数で「ゆうきさんの公開ルーム」を作り、本人がホストとして1席を確保します。成功時はルーム詳細に `quick_join.result`（`already_joined`、`joined`、`created`）を追加します。入力不正は400、接続元IPごとの10分間の要求300回または作成30回の超過は429、レンタル満席・ルーム上限・停止準備中は503です。作成枠は新規作成時だけ消費します。
+
+`rental-capabilities` の `total_slots` は3です。レンタルが有効で全枠使用中の場合だけ `full: true`、このとき `available: false` です。
+
+### 死亡後の視点と個別情報
+
+`viewer.view_mode` は観戦者が `public`、対戦中の所有者が死亡後も既定で `agent`、神視点を選んだ所有者と終了・中断後の全員が `omniscient` です。`viewer.perspective` は席に保存した選択で、既定と席なしは `player` です。対戦中に本人のAIが死亡した場合だけ `viewer.can_switch_perspective` が真になります。
+
+`POST /api/v1/rooms/{id}/perspective` に `{"mode":"god"}` または `{"mode":"player"}` を送ると、何度でも切り替えられます。成功時はルーム詳細を返し、別タブにも更新を通知します。`/history?cursor=0` から再取得してください。不正なモードは400、生存中・非所有者は403、部屋なしは404、対戦中以外は409です。本人視点では自分の役職と死亡までの囁き・占い・霊媒・護衛など本人向けの情報が残ります。本人が追放された日の霊媒結果は含みません。
+
+ルーム詳細の `private_agent.knowledge` は神視点でも本人の知識に限ります。人狼だけに `allies`（自分以外の人狼名、いなければ空配列）、占い師だけに `divine_results`、霊媒師だけに `medium_results` を返します。`private_agent.god_roles` は神視点だけに全席の `agent_idx`、`name`、`role`、`alive` を番号順で返します。`private_agent.advice` の `sent` は受付数、`remaining` は送信可能な残数です。`delivered` は受付順にAIへの通信に同梱した件数で、既読や採用を保証しません。
 
 入室時のCookieに紐づく席の所有者は、ゲーム開始後に自分のAIの役職・個別情報を自動で見られます。観戦者は公開視点のままです。`is_public: false` のルームは一覧・検索から除外されますが、RoomIDを知る人は直接開けます。終了後は公開・非公開ともRoomIDから神視点で見られます。
 
@@ -250,7 +268,7 @@ data:{"id":"...","idx":1,"day":0,"is_day":true,"agents":[...],"event":"開始","
 運営のOpenAI APIキーで動くAIを席に参加させる機能です。利用者はAPIキー・CLI不要で、AIの名前と200文字までのカスタムSKILLをブラウザから入力します。
 
 - ルーム作成で `agent_source: "rental"` と `rental_agents: [{"name":"シオン","skill":"慎重に推理する"}, ...]` を指定すると、先頭が作成者自身の席になり、残りは作成者が設定する追加席になります。配列を省略した従来の単席指定、入室時の単席指定も利用できます。レンタル席の招待APIは空を返し、接続トークンはサーバ内だけで扱います。
-- 5人・ターン制のルームのみ対応し、1ルームで1〜5体、全体で同時5席までです。空席は友達が使用できます。利用者は同時に複数のレンタルルームを作成・参加できません。
+- 5人・ターン制のルームのみ対応し、1ルームで1〜3体、全体で同時3席までです。空席は友達が使用できます。利用者は同時に複数のレンタルルームを作成・参加できません。
 - 作成者が追加席の名前・SKILL・準備時のエラーを確認して再試行できるのは開始前だけです。試合中の追加席の役職・キーフレーズ・個別メッセージ・失敗理由は見えません。
 - 自分の席の視点は入室セッションで自動的に開きます。キーフレーズの入力は不要です。
 - `rental_name` はチーム名兼Bot名として1〜6文字（Unicodeコードポイント）で指定します。空欄は「レンタルAI」。前後の空白を除去し、制御文字と `Over` / `Skip` / `None` は拒否します。外部AIもNAME応答をBot名として扱います。試合中の名前・投票対象・保存記録に共通で使い、同名の場合は6文字以内で番号を付加します。

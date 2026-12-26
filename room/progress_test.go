@@ -136,7 +136,7 @@ func TestConfirmedDeathImmediatelyChangesOwnerPerspective(t *testing.T) {
 				if viewer["view_mode"] != string(ViewAgent) || viewer["can_consult"] != true {
 					t.Fatalf("guarded player treated as dead: %#v", viewer)
 				}
-			} else if viewer["view_mode"] != string(ViewOmniscient) || viewer["can_consult"] != false {
+			} else if viewer["view_mode"] != string(ViewAgent) || viewer["can_switch_perspective"] != true || viewer["can_consult"] != false {
 				t.Fatalf("death left stale owner permissions: %#v", viewer)
 			}
 			if r.Project(nil)["viewer"].(map[string]any)["view_mode"] != string(ViewPublic) {

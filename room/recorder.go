@@ -84,7 +84,6 @@ func (g *gameRecorder) OnPublicTurnEnd(id string, turnID string) {
 }
 
 // OnDayStatus は日付境界と生死の確定を記録する。
-// 死亡した席の所有者は即座に神視点へ切り替わる（投影側で判定）。
 func (g *gameRecorder) OnDayStatus(id string, day int, statuses []model.AgentStatus) {
 	g.room.mu.Lock()
 	defer g.room.mu.Unlock()
@@ -100,10 +99,10 @@ func (g *gameRecorder) OnDayStatus(id string, day int, statuses []model.AgentSta
 			continue
 		}
 		alive := st.Status == string(model.S_ALIVE)
-		if seat.Alive && !alive {
+		if !alive && seat.Alive {
 			changed = true
+			seat.die(g.room.seq)
 		}
-		seat.Alive = alive
 	}
 	g.room.appendEvent(&Event{Type: "day", Day: day})
 	g.manager.broadcastEventLocked(g.room, g.room.Events[len(g.room.Events)-1])
@@ -186,7 +185,7 @@ func (g *gameRecorder) markDead(idx int) {
 	g.room.mu.Lock()
 	defer g.room.mu.Unlock()
 	if seat := g.room.seatByIdx(idx); seat != nil {
-		seat.Alive = false
+		seat.die(g.room.seq)
 	}
 }
 
