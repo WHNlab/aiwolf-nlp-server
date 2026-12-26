@@ -35,8 +35,8 @@ Compose leaves `PUBLIC_WS_URL` empty by default, so invitations use a locally de
 
 ## How to Run
 
-The default server address is `ws://127.0.0.1:8081/ws`. Please specify this address as the connection destination for your agent program.
-The Web UI for humans is served at `http://127.0.0.1:8080` (see the `server.web` configuration).
+The default server address is `ws://127.0.0.1:6667/ws`. Please specify this address as the connection destination for your agent program.
+The Web UI for humans is served at `http://127.0.0.1:6666` (see the `server.web` configuration).
 The self-play mode, which matches only agents with the same team name, is enabled by default. Therefore, if you want to match agents with different team names, please modify the configuration file.
 For information on how to modify the configuration file, please refer to [Configuration File](/doc/en/config.md).
 
@@ -71,7 +71,7 @@ See [Architecture](/doc/en/architecture.md) for setup on Linux hosts. The image 
 
 ```bash
 docker build -t aiwolf-nlp-server .
-docker run --rm -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -v aiwolf-data:/data aiwolf-nlp-server
+docker run --rm -p 127.0.0.1:6666:6666 -p 127.0.0.1:6667:6667 -v aiwolf-data:/data aiwolf-nlp-server
 ```
 
 Remove the `127.0.0.1:` prefix from `-p` to accept connections from other machines. Connection authentication is disabled in the default configuration, so review the settings before exposing the server.

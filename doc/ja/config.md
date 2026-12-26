@@ -37,7 +37,7 @@
 - `host`: WebSocketサーバのホスト名
   同一マシン内で接続する場合は `127.0.0.1` を指定してください。
   ローカル内のマシンや外部から接続する場合は `0.0.0.0` を指定してください。
-- `port`: WebSocketサーバのポート番号（エージェント接続用。既定は 8081）
+- `port`: WebSocketサーバのポート番号（エージェント接続用。既定は 6667）
 - `public_url`: 招待で案内する公開WebSocket URL。例: `wss://zinro-ws.nyaolab.com/ws`。クエリ・認証情報を含めないでください。空欄ならWebのホスト名と内部WSポートからローカル用URLを生成します。TLS終端や別ドメインの運用では明示設定してください。
 
 ### web (Web UIの設定)
@@ -46,7 +46,7 @@
 
 - `enable`: Web UIを有効にするかどうか。配布設定では `true`。
 - `host`: Web UIサーバのホスト名。`web_socket.host` と同じ運用にしてください。
-- `port`: Web UIサーバのポート番号（既定は 8080）
+- `port`: Web UIサーバのポート番号（既定は 6666）
 - `secure_cookie`: セッションCookieに常に `Secure` を付けるかどうか（既定は `false`）。TLS終端（リバースプロキシなど）の背後でHTTPS公開する本番環境では `true` にしてください。`true` のまま平文HTTPで開くとブラウザがCookieを保存せず、席の操作ができません。`X-Forwarded-Proto` は参照しません。
 
 Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/games` 系エンドポイントは公開されません。

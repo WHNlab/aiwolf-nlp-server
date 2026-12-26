@@ -52,8 +52,8 @@ flowchart LR
 
 `server.web.enable` が `true` の場合、1つのプロセスが2つのリスナを起動します。
 
-- `server.web_socket` (既定 8081): エージェント用の `/ws` と `/api/v1`（healthz等）。クエリ `room_id` + `seat_token` 付きの接続は待機部屋ではなく `room.Manager` の席に割り当てられます。
-- `server.web` (既定 8080): 人間向けの Web UI と `/api/v1/rooms` 系のルーム API。こちらには `/ws` や `/api/v1/games` は公開しません。
+- `server.web_socket` (既定 6667): エージェント用の `/ws` と `/api/v1`（healthz等）。クエリ `room_id` + `seat_token` 付きの接続は待機部屋ではなく `room.Manager` の席に割り当てられます。
+- `server.web` (既定 6666): 人間向けの Web UI と `/api/v1/rooms` 系のルーム API。こちらには `/ws` や `/api/v1/games` は公開しません。
 
 ルームのゲームは `matchmaking.GameManager` とは別経路で `room.Manager` が生成します。\
 `NAME` 応答後も同じ接続リーダーが待機中の Ping/Pong を処理し、ゲーム開始時には受信チャネルを `Agent` に渡します。待機中に切断した席は未接続へ戻します。\
@@ -148,7 +148,7 @@ observer や REST API へ渡す値は、内部状態へ到達できない読み�
 
 ```bash
 docker build -t aiwolf-nlp-server .
-docker run --rm -p 8080:8080 -p 8081:8081 -v aiwolf-data:/data aiwolf-nlp-server
+docker run --rm -p 6666:6666 -p 6667:6667 -v aiwolf-data:/data aiwolf-nlp-server
 ```
 
 ```bash

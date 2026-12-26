@@ -37,7 +37,7 @@ If a port cannot be bound, or one listener stops while running, the server waits
 - `host`: The hostname of the WebSocket server.
   For connecting within the same machine, set it to `127.0.0.1`.
   For connecting from a local or external machine, set it to `0.0.0.0`.
-- `port`: The port number for the WebSocket server (for agent connections; the default is 8081).
+- `port`: The port number for the WebSocket server (for agent connections; the default is 6667).
 - `public_url`: Public WebSocket URL used in invitations, e.g. `wss://zinro-ws.nyaolab.com/ws`, without query parameters or credentials. When empty, a local URL is derived from the web request hostname and internal WS port. Set it explicitly with TLS termination or separate domains.
 
 ### web (Web UI Settings)
@@ -46,7 +46,7 @@ An HTTP server that lets humans create rooms, watch games, and advise their own 
 
 - `enable`: Whether to enable the Web UI. The distributed configurations set this to `true`.
 - `host`: The hostname of the Web UI server. Operate it the same way as `web_socket.host`.
-- `port`: The port number of the Web UI server (the default is 8080).
+- `port`: The port number of the Web UI server (the default is 6666).
 - `secure_cookie`: Whether to always mark the session cookie `Secure` (default `false`). Set it to `true` in production served over HTTPS behind a TLS terminator such as a reverse proxy. With `true`, browsers will not keep the cookie over plain HTTP, so seat operations fail. `X-Forwarded-Proto` is not consulted.
 
 When the Web UI is enabled, the `/api/v1/games` endpoints on the agent WebSocket server are not published.

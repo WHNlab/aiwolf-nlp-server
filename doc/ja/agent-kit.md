@@ -67,7 +67,7 @@ POSIXではディレクトリ0700・ファイル0600で作成します。セッ�
 - 手動梱包: `python3 scripts/package_agent_kit.py`。`dist/` にZIPを生成します。
 
 公開WS URLは `server.web_socket.public_url` または `PUBLIC_WS_URL` に指定します。
-Composeの既定は空です。公開URLを指定した場合、内部の8081は招待URLに含めません。
+Composeの既定は空です。公開URLを指定した場合、内部の6667は招待URLに含めません。
 ローカル開発では公開URLを空欄にすると、Webのホスト名と内部WSポートから生成します。
 既存デプロイは再ビルド・再起動後にWebで案内を取り直してください。コピー済みの古いURLは変わりません。
 
