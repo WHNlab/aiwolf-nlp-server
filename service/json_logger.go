@@ -3,14 +3,9 @@ package service
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
-	"strings"
+	"log/slog"
 	"sync"
 	"time"
-
-	"slices"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 )
@@ -21,8 +16,7 @@ type JSONLogger struct {
 }
 
 type JSONLog struct {
-	id           string
-	filename     string
+	file         *logFile
 	agents       []any
 	winSide      model.Team
 	entries      []any
@@ -39,7 +33,6 @@ func NewJSONLogger(config model.Config) *JSONLogger {
 
 func (j *JSONLogger) TrackStartGame(id string, agents []model.AgentView) {
 	data := &JSONLog{
-		id:      id,
 		agents:  make([]any, 0),
 		entries: make([]any, 0),
 		winSide: model.T_NONE,
@@ -56,28 +49,33 @@ func (j *JSONLogger) TrackStartGame(id string, agents []model.AgentView) {
 		)
 	}
 
-	filename := strings.ReplaceAll(j.config.Filename, "{game_id}", data.id)
-	filename = strings.ReplaceAll(filename, "{timestamp}", fmt.Sprintf("%d", time.Now().Unix()))
-
-	teams := make([]string, 0)
-	for _, agent := range data.agents {
-		team := agent.(map[string]any)["team"].(string)
-		teams = append(teams, team)
+	teams := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		teams = append(teams, agent.TeamName)
 	}
-	sort.Strings(teams)
-	filename = strings.ReplaceAll(filename, "{teams}", strings.Join(teams, "_"))
-
-	data.filename = filename
+	name := buildLogName(j.config.Filename, id, teams, time.Now())
+	data.file = newLogFile(j.config.OutputDir, name, ".json", id)
+	if err := data.file.claim(); err != nil {
+		slog.Error("JSONログの作成に失敗しました", "game_id", id, "path", data.file.path(), "error", err)
+	}
 	j.data.Store(id, data)
 }
 
-func (j *JSONLogger) TrackEndGame(id string, winSide model.Team) {
-	if dataInterface, exists := j.data.Load(id); exists {
-		data := dataInterface.(*JSONLog)
-		data.winSide = winSide
-		j.saveGameData(id)
-		j.data.Delete(id)
+func (j *JSONLogger) TrackEndGame(id string, winSide model.Team) error {
+	dataInterface, exists := j.data.LoadAndDelete(id)
+	if !exists {
+		return nil
 	}
+	data := dataInterface.(*JSONLog)
+	data.mu.Lock()
+	defer data.mu.Unlock()
+	data.winSide = winSide
+	jsonData, err := data.marshal(id)
+	if err != nil {
+		slog.Error("JSONログの変換に失敗しました", "game_id", id, "path", data.file.path(), "error", err)
+		return err
+	}
+	return data.file.saveFinal(jsonData)
 }
 
 func (j *JSONLogger) TrackStartRequest(id string, agent model.AgentView, request json.RawMessage) {
@@ -171,35 +169,33 @@ func (j *JSONLogger) TrackPhase(id string, request model.Request) {
 	}
 }
 
-func (j *JSONLogger) saveGameData(id string) {
-	if dataInterface, exists := j.data.Load(id); exists {
-		data := dataInterface.(*JSONLog)
-
-		data.mu.Lock()
-		game := map[string]any{
-			"game_id":  id,
-			"win_side": data.winSide,
-			"agents":   data.agents,
-			"entries":  slices.Clone(data.entries),
-		}
-		data.mu.Unlock()
-
-		jsonData, err := json.Marshal(game)
-		if err != nil {
-			return
-		}
-
-		if _, err := os.Stat(j.config.OutputDir); os.IsNotExist(err) {
-			os.MkdirAll(j.config.OutputDir, 0755)
-		}
-
-		filePath := filepath.Join(j.config.OutputDir, fmt.Sprintf("%s.json", data.filename))
-		file, err := os.Create(filePath)
-		if err != nil {
-			return
-		}
-		defer file.Close()
-
-		file.Write(jsonData)
+func (j *JSONLogger) saveGameData(id string) error {
+	dataInterface, exists := j.data.Load(id)
+	if !exists {
+		return nil
 	}
+	data := dataInterface.(*JSONLog)
+	// リクエストは並行して完了するため、古い内容が後から書かれないよう保存まで排他する。
+	data.mu.Lock()
+	defer data.mu.Unlock()
+	jsonData, err := data.marshal(id)
+	if err != nil {
+		slog.Error("JSONログの変換に失敗しました", "game_id", id, "path", data.file.path(), "error", err)
+		return err
+	}
+	return data.file.save(jsonData)
+}
+
+// marshal は mu を保持して呼ぶ。
+func (data *JSONLog) marshal(id string) ([]byte, error) {
+	jsonData, err := json.Marshal(map[string]any{
+		"game_id":  id,
+		"win_side": data.winSide,
+		"agents":   data.agents,
+		"entries":  data.entries,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("JSONの生成に失敗しました: %w", err)
+	}
+	return jsonData, nil
 }

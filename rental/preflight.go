@@ -34,17 +34,23 @@ func (m *Manager) preflight(ctx context.Context, roomID string) error {
 		pending := make(chan struct{})
 		m.checking = pending
 		m.checkMu.Unlock()
-		_, err := m.client.generate(ctx, []reqMessage{{Role: "developer", Content: "接続確認です。speechに「準備できました」、noteに空文字を入れて返してください。"}}, schemaFor("TALK", nil), time.Now().Add(35*time.Second+actionSafetyMargin), func() (func(usage), error) {
-			return m.budget.Reserve(roomID)
+		// panicしても他の部屋の確認が待ち続けないようにする。
+		defer func() {
+			m.checkMu.Lock()
+			m.checking = nil
+			close(pending)
+			m.checkMu.Unlock()
+		}()
+		_, err := m.client.generate(ctx, []reqMessage{{Role: "developer", Content: "接続確認です。speechに「準備できました」、noteに空文字を入れて返してください。"}}, schemaFor("TALK", nil), time.Now().Add(35*time.Second+actionSafetyMargin), func(cost float64) (func(usage), error) {
+			return m.budget.Reserve(roomID, cost)
 		})
 		m.checkMu.Lock()
-		// 退室による中止・部屋ごとの予算不足は他の部屋へ引き継がない。
-		if ctx.Err() == nil && !errors.Is(err, errBudget) {
+		// 偶発的な失敗や部屋ごとの事情は他の部屋へ引き継がず、全席共通の障害だけを残す。
+		var apiErr *APIError
+		if ctx.Err() == nil && (err == nil || errors.As(err, &apiErr) && sharedProviderError(apiErr)) {
 			m.checkErr = err
 			m.checkUntil = time.Now().Add(readinessCacheTTL)
 		}
-		m.checking = nil
-		close(pending)
 		m.checkMu.Unlock()
 		return err
 	}

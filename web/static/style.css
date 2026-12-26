@@ -321,7 +321,8 @@ body::before {
   .home-grid { grid-template-columns: minmax(0, 640px); gap: 0; }
   .home-actions { padding-bottom: 0; }
   .room-grid { grid-template-columns: minmax(0, 1fr) 280px; }
-  .room-grid > .col-left { display: none; }
+  /* 切り替えタブが無い幅では、参加者一覧を上に積む。 */
+  .room-grid > .col-left { grid-column: 1 / -1; }
 }
 @media (max-width: 767px) {
   .container { padding: 0 16px; }

@@ -5,6 +5,7 @@ services:
       args:
         VERSION: docker
     image: aiwolf-nlp-server:local
+    stop_grace_period: 10m
     ports:
       - "8080:8080"
       - "8081:8081"
@@ -13,7 +14,7 @@ services:
       PORT: "8081"
       WEB_HOST: "0.0.0.0"
       WEB_PORT: "8080"
-      PUBLIC_WS_URL: "${PUBLIC_WS_URL:-wss://zinro-ws.nyaolab.com/ws}"
+      PUBLIC_WS_URL: "${PUBLIC_WS_URL-}"
       SECRET_KEY: "${SECRET_KEY:-}"
       AIWOLF_REPLAY_DIR: "/data/room-replays"
       AIWOLF_DATA_DIR: "/data"

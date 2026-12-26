@@ -1,10 +1,7 @@
 package service
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -18,11 +15,11 @@ type GameLogger struct {
 }
 
 type GameLog struct {
-	id       string
-	filename string
-	agents   []any
-	logs     []string
-	mu       sync.Mutex
+	file *logFile
+	logs []string
+	mu   sync.Mutex
+	// 追記に失敗すると行が欠けるため、次回は全体を書き直す。
+	needsRewrite bool
 }
 
 func NewGameLogger(config model.Config) *GameLogger {
@@ -32,86 +29,53 @@ func NewGameLogger(config model.Config) *GameLogger {
 }
 
 func (g *GameLogger) TrackStartGame(id string, agents []model.AgentView) {
-	data := &GameLog{
-		id:     id,
-		logs:   make([]string, 0),
-		agents: make([]any, 0),
-	}
-
+	teams := make([]string, 0, len(agents))
 	for _, agent := range agents {
-		data.agents = append(data.agents,
-			map[string]any{
-				"idx":  agent.Idx,
-				"team": agent.TeamName,
-				"name": agent.OriginalName,
-				"role": agent.Role,
-			},
-		)
+		teams = append(teams, agent.TeamName)
 	}
-
-	filename := strings.ReplaceAll(g.config.Filename, "{game_id}", data.id)
-	filename = strings.ReplaceAll(filename, "{timestamp}", fmt.Sprintf("%d", time.Now().Unix()))
-
-	teams := make([]string, 0)
-	for _, agent := range data.agents {
-		team := agent.(map[string]any)["team"].(string)
-		teams = append(teams, team)
+	name := buildLogName(g.config.Filename, id, teams, time.Now())
+	data := &GameLog{
+		file: newLogFile(g.config.OutputDir, name, ".log", id),
+		logs: make([]string, 0),
 	}
-	sort.Strings(teams)
-	filename = strings.ReplaceAll(filename, "{teams}", strings.Join(teams, "_"))
-
-	data.filename = filename
+	if err := data.file.claim(); err != nil {
+		slog.Error("ゲームログの作成に失敗しました", "game_id", id, "path", data.file.path(), "error", err)
+	}
 	g.data.Store(id, data)
 }
 
-func (g *GameLogger) TrackEndGame(id string) {
-	if _, exists := g.data.Load(id); exists {
-		g.saveLog(id)
-		g.data.Delete(id)
+func (g *GameLogger) TrackEndGame(id string) error {
+	dataInterface, exists := g.data.LoadAndDelete(id)
+	if !exists {
+		return nil
 	}
+	data := dataInterface.(*GameLog)
+	data.mu.Lock()
+	defer data.mu.Unlock()
+	return data.file.saveFinal([]byte(strings.Join(data.logs, "\n")))
 }
 
-func (g *GameLogger) AppendLog(id string, log string) {
-	if dataInterface, exists := g.data.Load(id); exists {
-		data := dataInterface.(*GameLog)
-
-		data.mu.Lock()
-		data.logs = append(data.logs, log)
-		logsCopy := make([]string, len(data.logs))
-		copy(logsCopy, data.logs)
-		data.mu.Unlock()
-
-		g.saveLogWithData(data.filename, logsCopy)
+func (g *GameLogger) AppendLog(id string, log string) error {
+	dataInterface, exists := g.data.Load(id)
+	if !exists {
+		return nil
 	}
-}
-
-func (g *GameLogger) saveLog(id string) {
-	if dataInterface, exists := g.data.Load(id); exists {
-		data := dataInterface.(*GameLog)
-
-		data.mu.Lock()
-		logsCopy := make([]string, len(data.logs))
-		copy(logsCopy, data.logs)
-		filename := data.filename
-		data.mu.Unlock()
-
-		g.saveLogWithData(filename, logsCopy)
+	data := dataInterface.(*GameLog)
+	// 古い内容が後から書かれないよう、保存まで排他する。
+	data.mu.Lock()
+	defer data.mu.Unlock()
+	firstLine := len(data.logs) == 0
+	data.logs = append(data.logs, log)
+	if data.needsRewrite {
+		err := data.file.save([]byte(strings.Join(data.logs, "\n")))
+		data.needsRewrite = err != nil
+		return err
 	}
-}
-
-func (g *GameLogger) saveLogWithData(filename string, logs []string) {
-	str := strings.Join(logs, "\n")
-
-	if _, err := os.Stat(g.config.OutputDir); os.IsNotExist(err) {
-		os.MkdirAll(g.config.OutputDir, 0755)
-	}
-
-	filePath := filepath.Join(g.config.OutputDir, fmt.Sprintf("%s.log", filename))
-	file, err := os.Create(filePath)
+	// 全体の書き直しは行数の二乗で書き込みが増えるため、追記する。
+	err := appendGameFileLine(data.file, log, firstLine)
 	if err != nil {
-		return
+		slog.Error("ログの保存に失敗しました", "game_id", id, "path", data.file.path(), "error", err)
+		data.needsRewrite = true
 	}
-	defer file.Close()
-
-	file.WriteString(str)
+	return err
 }

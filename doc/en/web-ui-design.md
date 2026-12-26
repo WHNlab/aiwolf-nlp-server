@@ -394,7 +394,7 @@ Define supporting types during contract implementation. `ParticipantPublic` must
 
 No force-abort UI for running rooms initially. Separate Japanese display messages from machine-readable error codes. Suggested statuses: 409 for full room/duplicate start, 401 expired authentication, 403 insufficient permissions, 400 invalid input, 429 throttling, and 404 missing resource.
 
-- UI uses same-origin port 8080 APIs and an HttpOnly session cookie, Secure under production HTTPS. Mutation endpoints require CSRF protection and Origin validation.
+- UI uses same-origin port 8080 APIs and an HttpOnly session cookie, Secure under production HTTPS (set `server.web.secure_cookie: true` behind a TLS terminator). Mutation endpoints require CSRF protection and Origin validation.
 - Authenticate SSE using that session, not a phrase in the URL. Apply authorization during delivery, not just at connection time.
 - Acquire a consistent snapshot/cursor pair, then subscribe from that cursor. Refetch on gaps; reconnect subscriptions when perspective or session changes.
 - Separate public, owner-private, and consultation caches. Sensitive responses use `no-store`. No secrets in localStorage or shared caches.

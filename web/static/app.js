@@ -1,6 +1,9 @@
 import { stageHtml } from './tabletop.js?v=__ASSET_VERSION__';
 import { HistoryDrawer } from './history.js?v=__ASSET_VERSION__';
-import { REPLAYABLE_STATUS, isHiddenControlEvent, visibleTimeline, projectRoom, phaseAt, bannerText, replayDelayFor } from './replay.js?v=__ASSET_VERSION__';
+import { REPLAYABLE_STATUS, isHiddenControlEvent, visibleTimeline, projectRoom, phaseAt, bannerText, replayDelayFor, resumePosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
+import { createFeed, CONNECTION_LABEL } from './feed.js?v=__ASSET_VERSION__';
+import { selectedAgentCount, showPresets } from './home.js?v=__ASSET_VERSION__';
+import { patchRegions, shareUrl, resultLabel, teamLabel } from './lobby.js?v=__ASSET_VERSION__';
 
 // AI人狼バトル！ SPA — ルーム作成・待機・観戦・自分のAI視点
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -15,6 +18,8 @@ let feed = null;
 let homeTimer = null;
 let homeSearchTimer = null;
 let routeRevision = 0;
+// 日本語変換中の入力欄。この欄を含む領域は変換が終わるまで差し替えない。
+let composingField = null;
 const rentalRetryPending = new Set();
 let rentalCaps = { available: false, max_skill_length: 200, supported_counts: [5], supported_modes: ['turn'], reason: '' };
 const rentalNameLimit = 6;
@@ -50,7 +55,7 @@ async function api(path, opts = {}) {
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -100,18 +105,10 @@ async function renderHome(revision) {
   viewBadge.hidden = true;
   connBadge.hidden = true;
   document.body.dataset.page = 'home';
-  let presets = [];
-  try {
-    const d = await api('/api/v1/room-presets');
-    presets = d.presets || [];
-  } catch (e) { presets = []; }
+  const fetchPresets = () => api('/api/v1/room-presets').then(d => d.presets || [], () => []);
+  let presets = await fetchPresets();
   try { rentalCaps = await api('/api/v1/rental-capabilities'); } catch (_) { /* 既定値のまま */ }
   if (revision !== routeRevision) return;
-  const cards = presets.map(p => `
-    <label class="radio-card">
-      <input type="radio" name="agent_count" value="${p.agent_count}" ${p.agent_count === 5 ? 'checked' : ''}>
-      <span class="card-inner">${p.agent_count}人<small>${p.mode === 'freeform' ? 'グループチャット' : 'ターン制'}</small></span>
-    </label>`).join('');
   app.innerHTML = `
     <section class="hero">
       <h1 class="hero-logo"><img src="/static/images/ai-jinro-battle-logo.png" alt="AI人狼バトル！" width="560" height="224" fetchpriority="high"></h1>
@@ -139,7 +136,8 @@ async function renderHome(revision) {
             <input type="text" name="room_name" maxlength="48" placeholder="例: 金曜の5人村">
           </label>
           <div class="field"><span class="field-label">参加AI数</span>
-            <div class="radio-cards">${cards || '<p class="field-hint">プリセットを読み込めませんでした</p>'}</div>
+            <div class="radio-cards" id="preset-cards"></div>
+            <button type="button" class="btn btn--small" id="retry-presets" hidden>再読み込み</button>
           </div>
           <div class="field"><span class="field-label">参加方法</span>
             <div class="radio-cards">
@@ -194,6 +192,54 @@ async function renderHome(revision) {
       </div>
     </section>
     </div>`;
+  // 後続の処理が失敗してもブラウザ標準のGET送信が起きないよう、送信ハンドラを最初に登録する。
+  const createForm = $('#create-form');
+  const skillLimit = rentalCaps.max_skill_length || 200;
+  const rentalList = $('#rental-agent-list');
+  const maxRentalAgents = Math.min(5, Number(rentalCaps.available_slots) || 1);
+  $('#create-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const err = $('#create-error');
+    err.hidden = true;
+    const rentalAgents = [...rentalList.children].map(card => ({ name: card.querySelector('[data-rental-name]').value, skill: card.querySelector('[data-rental-skill]').value }));
+    if (f.mode.value === 'rental' && rentalAgents.some(agent => [...agent.skill].length > skillLimit)) {
+      err.textContent = 'カスタムSKILLは' + skillLimit + '文字以内で入力してください';
+      err.hidden = false;
+      return;
+    }
+    if (f.mode.value === 'rental' && rentalAgents.some(agent => rentalNameLength(agent.name) > rentalNameLimit)) {
+      err.textContent = 'Bot名（チーム名）は6文字以内で入力してください';
+      err.hidden = false;
+      return;
+    }
+    const btn = f.querySelector('button[type=submit]');
+    btn.disabled = true; btn.textContent = '作成中…';
+    try {
+      const isRental = f.mode.value === 'rental';
+      const data = await api('/api/v1/rooms', {
+        method: 'POST',
+        body: JSON.stringify({
+          room_name: f.room_name.value,
+          user_name: f.user_name.value,
+          agent_count: selectedAgentCount(f),
+          mode: isRental ? 'participate' : f.mode.value,
+          agent_source: isRental ? 'rental' : 'external',
+          rental_agents: isRental ? rentalAgents : [],
+          is_public: f.is_public.value === 'true',
+        }),
+      });
+      location.hash = '#/rooms/' + data.room_id;
+    } catch (ex) {
+      err.textContent = ex.message; err.hidden = false;
+      btn.disabled = false; btn.textContent = 'ルームを作成';
+    }
+  };
+  $('#open-form').onsubmit = (e) => {
+    e.preventDefault();
+    const id = e.target.room_id.value.trim();
+    if (id) location.hash = '#/rooms/' + id;
+  };
   $('#setup-prompt').value = setupPrompt();
   const showDirectory = (target, rooms, empty) => {
     const el = $(target);
@@ -217,12 +263,10 @@ async function renderHome(revision) {
   $('#room-search').oninput = () => { clearTimeout(homeSearchTimer); homeSearchTimer = setTimeout(loadDirectory, 220); };
   loadDirectory();
   homeTimer = setInterval(loadDirectory, 12000);
+  // hashを変えるとトップを再描画して入力中のフォームが消えるため、スクロールだけする。
+  $('a[href="#ai-setup"]').onclick = (e) => { e.preventDefault(); $('#ai-setup').scrollIntoView({ behavior: 'smooth' }); };
   $('#btn-copy-setup').onclick = () => copyTextarea($('#setup-prompt'), 'AIへの説明をコピーしました');
   // レンタルAIの入力欄を選択時だけ開く。5人・ターン制以外では選べない。
-  const createForm = $('#create-form');
-  const skillLimit = rentalCaps.max_skill_length || 200;
-  const rentalList = $('#rental-agent-list');
-  const maxRentalAgents = Math.min(5, Number(rentalCaps.available_slots) || 1);
   const addRentalAgent = () => {
     const index = rentalList.children.length + 1;
     if (index > maxRentalAgents) return;
@@ -254,12 +298,12 @@ async function renderHome(revision) {
       if (remove) remove.hidden = i === 0;
     });
     const count = rentalList.children.length;
-    const max = Math.min(maxRentalAgents, Number(createForm.agent_count.value || 5));
+    const max = Math.min(maxRentalAgents, selectedAgentCount(createForm));
     $('#add-rental-agent').disabled = count >= max;
-    $('#rental-agent-hint').textContent = `${count}体を作成 · 空席${Math.max(0, Number(createForm.agent_count.value || 5) - count)}席は友達のAIが参加できます（現在のレンタル空き枠: ${rentalCaps.available_slots ?? '—'}）`;
+    $('#rental-agent-hint').textContent = `${count}体を作成 · 空席${Math.max(0, selectedAgentCount(createForm) - count)}席は友達のAIが参加できます（現在のレンタル空き枠: ${rentalCaps.available_slots ?? '—'}）`;
   };
   const syncRentalFields = () => {
-    const cnt = Number(createForm.agent_count.value || 5);
+    const cnt = selectedAgentCount(createForm);
     const preset = presets.find(p => p.agent_count === cnt);
     const supported = rentalCaps.available && (rentalCaps.supported_counts || []).includes(cnt) && (!preset || (rentalCaps.supported_modes || []).includes(preset.mode));
     const radio = createForm.querySelector('input[name=mode][value=rental]');
@@ -275,53 +319,21 @@ async function renderHome(revision) {
     });
     syncRentalCards();
   };
+  const renderPresets = () => showPresets(presets, { cards: $('#preset-cards'), submit: createForm.querySelector('button[type=submit]'), retry: $('#retry-presets') });
+  renderPresets();
+  $('#retry-presets').onclick = async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    presets = await fetchPresets();
+    if (revision !== routeRevision) return;
+    button.disabled = false;
+    renderPresets();
+    syncRentalFields();
+  };
   addRentalAgent();
   $('#add-rental-agent').onclick = addRentalAgent;
   createForm.addEventListener('change', syncRentalFields);
   syncRentalFields();
-  $('#create-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const err = $('#create-error');
-    err.hidden = true;
-    const rentalAgents = [...rentalList.children].map(card => ({ name: card.querySelector('[data-rental-name]').value, skill: card.querySelector('[data-rental-skill]').value }));
-    if (f.mode.value === 'rental' && rentalAgents.some(agent => [...agent.skill].length > skillLimit)) {
-      err.textContent = 'カスタムSKILLは' + skillLimit + '文字以内で入力してください';
-      err.hidden = false;
-      return;
-    }
-    if (f.mode.value === 'rental' && rentalAgents.some(agent => rentalNameLength(agent.name) > rentalNameLimit)) {
-      err.textContent = 'Bot名（チーム名）は6文字以内で入力してください';
-      err.hidden = false;
-      return;
-    }
-    const btn = f.querySelector('button[type=submit]');
-    btn.disabled = true; btn.textContent = '作成中…';
-    try {
-      const isRental = f.mode.value === 'rental';
-      const data = await api('/api/v1/rooms', {
-        method: 'POST',
-        body: JSON.stringify({
-          room_name: f.room_name.value,
-          user_name: f.user_name.value,
-          agent_count: Number(f.agent_count.value || 5),
-          mode: isRental ? 'participate' : f.mode.value,
-          agent_source: isRental ? 'rental' : 'external',
-          rental_agents: isRental ? rentalAgents : [],
-          is_public: f.is_public.value === 'true',
-        }),
-      });
-      location.hash = '#/rooms/' + data.room_id;
-    } catch (ex) {
-      err.textContent = ex.message; err.hidden = false;
-      btn.disabled = false; btn.textContent = 'ルームを作成';
-    }
-  };
-  $('#open-form').onsubmit = (e) => {
-    e.preventDefault();
-    const id = e.target.room_id.value.trim();
-    if (id) location.hash = '#/rooms/' + id;
-  };
 }
 
 // ---- Room ----
@@ -438,6 +450,7 @@ function renderJoin(data) {
       err.hidden = false;
       return;
     }
+    const revision = routeRevision;
     try {
       const out = await api(`/api/v1/rooms/${data.room_id}/join`, {
         method: 'POST',
@@ -449,8 +462,10 @@ function renderJoin(data) {
           rental_skill: isRental ? f.rental_skill.value : '',
         }),
       });
+      if (revision !== routeRevision) return;
       state.room = out;
       try { await refreshHistory(out.room_id, 0); } catch (_) { /* 通知の再接続時に再取得する */ }
+      if (revision !== routeRevision) return;
       renderRoomView(out);
       if (['waiting', 'starting', 'running'].includes(out.status)) subscribeEvents(out.room_id);
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
@@ -470,32 +485,14 @@ async function refreshHistory(roomId, cursor, current = null) {
 
 function renderRoomView(data, hasNewEvents = false, previousRoom = null) {
   if (!['waiting', 'starting'].includes(data.status)) return renderMatch(data, hasNewEvents, previousRoom);
-  const mobileView = $('#room-grid')?.className || 'room-grid';
-  const inviteOpen = $('#invite-detail') && !$('#invite-detail').hidden;
-  const inviteText = $('#invite-text')?.value || '';
-  const rentalValues = new Map([...app.querySelectorAll('.rental-edit-form')].map(form => [form.dataset.seatId, { name: form.rental_name.value, skill: form.rental_skill.value, open: form.closest('.rental-edit').open }]));
-  const focusedRentalForm = document.activeElement?.closest('.rental-edit-form');
-  const rentalFocus = focusedRentalForm ? { seatId: focusedRentalForm.dataset.seatId, name: document.activeElement.name } : null;
-  const rentalSelection = rentalFocus ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
-  const consultText = $('#consult-form textarea')?.value || '';
-  const focusedField = document.activeElement === $('#consult-form textarea') ? 'consult' : '';
-  const status = data.status;
-  const v = data.viewer;
-  const leftCol = seatListHtml(data);
-  const rightCol = rightPanelHtml(data);
-  const center = lobbyHtml(data);
-  app.innerHTML = `
+  if ($('#room-grid')?.dataset.roomId !== data.room_id) {
+    app.innerHTML = `
     <div class="page">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px">
-        <span class="sticky">${escapeHtml(data.name)}</span>
-        <span class="chip">RoomID <code>${data.room_id}</code></span>
-        <span class="chip chip-live">${statusLabel(status)}</span>
-        ${status === 'running' ? `<span class="chip chip-day">${data.day}日目</span>` : ''}
-      </div>
-      <div class="room-grid" id="room-grid">
-        <aside class="col-left">${leftCol}</aside>
-        <div class="col-center">${center}</div>
-        <aside class="col-right">${rightCol}</aside>
+      <div id="lobby-head" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px"></div>
+      <div class="room-grid" id="room-grid" data-room-id="${escapeHtml(data.room_id)}">
+        <aside class="col-left"></aside>
+        <div class="col-center"></div>
+        <aside class="col-right"></aside>
       </div>
     </div>
     <nav class="mobile-tabs">
@@ -503,26 +500,51 @@ function renderRoomView(data, hasNewEvents = false, previousRoom = null) {
       <button class="btn btn--small" data-tab="talk">会話</button>
       <button class="btn btn--small" data-tab="ai">自分のAI</button>
     </nav>`;
-  if ($('#room-grid')) $('#room-grid').className = mobileView;
-  if (inviteOpen && $('#invite-detail')) {
-    $('#invite-detail').hidden = false;
-    $('#invite-text').value = inviteText;
   }
-  if ($('#consult-form textarea')) $('#consult-form textarea').value = consultText;
-  app.querySelectorAll('.rental-edit-form').forEach(form => {
-    const saved = rentalValues.get(form.dataset.seatId);
-    if (!saved) return;
-    form.rental_name.value = saved.name;
-    form.rental_skill.value = saved.skill;
-    form.closest('.rental-edit').open = saved.open;
-    if (rentalFocus?.seatId === form.dataset.seatId) {
-      const field = form.elements.namedItem(rentalFocus.name);
-      field?.focus({ preventScroll: true });
-      if (field && rentalSelection) field.setSelectionRange(...rentalSelection);
+  const right = $('#room-grid > .col-right');
+  const inviteOpen = $('#invite-detail') && !$('#invite-detail').hidden;
+  const inviteText = $('#invite-text')?.value || '';
+  const rentalValues = new Map([...right.querySelectorAll('.rental-edit-form')].map(form => [form.dataset.seatId, { name: form.rental_name.value, skill: form.rental_skill.value, open: form.closest('.rental-edit').open }]));
+  const focusedRentalForm = document.activeElement?.closest('.rental-edit-form');
+  const rentalFocus = focusedRentalForm ? { seatId: focusedRentalForm.dataset.seatId, name: document.activeElement.name } : null;
+  const rentalSelection = rentalFocus ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const consultText = $('#consult-form textarea')?.value || '';
+  const focusedField = document.activeElement === $('#consult-form textarea') ? 'consult' : '';
+  const status = data.status;
+  const changed = patchRegions({
+    head: $('#lobby-head'),
+    left: $('#room-grid > .col-left'),
+    center: $('#room-grid > .col-center'),
+    right,
+  }, {
+    head: `<span class="sticky">${escapeHtml(data.name)}</span>
+        <span class="chip">RoomID <code>${escapeHtml(data.room_id)}</code></span>
+        <span class="chip chip-live">${statusLabel(status)}</span>`,
+    left: seatListHtml(data),
+    center: lobbyHtml(data),
+    right: rightPanelHtml(data),
+  }, el => !!composingField && el.contains(composingField));
+  if (changed.has('right')) {
+    if (inviteOpen && $('#invite-detail')) {
+      $('#invite-detail').hidden = false;
+      $('#invite-text').value = inviteText;
     }
-  });
+    if ($('#consult-form textarea')) $('#consult-form textarea').value = consultText;
+    right.querySelectorAll('.rental-edit-form').forEach(form => {
+      const saved = rentalValues.get(form.dataset.seatId);
+      if (!saved) return;
+      form.rental_name.value = saved.name;
+      form.rental_skill.value = saved.skill;
+      form.closest('.rental-edit').open = saved.open;
+      if (rentalFocus?.seatId === form.dataset.seatId) {
+        const field = form.elements.namedItem(rentalFocus.name);
+        field?.focus({ preventScroll: true });
+        if (field && rentalSelection) field.setSelectionRange(...rentalSelection);
+      }
+    });
+  }
   bindRoomEvents(data);
-  if (focusedField) $('#consult-form textarea')?.focus({ preventScroll: true });
+  if (changed.has('right') && focusedField) $('#consult-form textarea')?.focus({ preventScroll: true });
 }
 
 function statusLabel(s) {
@@ -556,7 +578,7 @@ function seatListHtml(data) {
   return `<div class="paper panel"><h3>参加者 ${data.connected} / ${data.agent_count}</h3>
     <ul class="seat-list">${rows}</ul>
     <details style="margin-top:12px"><summary class="field-hint" style="cursor:pointer;font-weight:700">役職構成</summary>
-    <p class="field-hint">${Object.entries(data.roles || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k}×${n}`).join(' / ')}</p></details>
+    <p class="field-hint">${Object.entries(data.roles || {}).filter(([, n]) => n > 0).map(([k, n]) => `${escapeHtml(roleLabel(k))}×${n}`).join(' / ')}</p></details>
   </div>`;
 }
 
@@ -576,11 +598,11 @@ function rightPanelHtml(data) {
     }
     if (k.divine_results && k.divine_results.length) {
       know += '<p class="field-hint">占い結果:</p>' + k.divine_results.map(r =>
-        `<div class="paper-inset" style="padding:6px 10px;margin-bottom:4px;font-size:0.85rem">${r.day}日目 ${escapeHtml(r.target || '?')} → ${escapeHtml(r.result === 'HUMAN' ? '人狼ではない' : r.result === 'WEREWOLF' ? '人狼' : r.result)}</div>`).join('');
+        `<div class="paper-inset" style="padding:6px 10px;margin-bottom:4px;font-size:0.85rem">${r.day}日目 ${escapeHtml(r.target || '?')} → ${escapeHtml(resultLabel(r.result))}</div>`).join('');
     }
     if (k.medium_results && k.medium_results.length) {
       know += '<p class="field-hint">霊媒結果:</p>' + k.medium_results.map(r =>
-        `<div class="paper-inset" style="padding:6px 10px;margin-bottom:4px;font-size:0.85rem">${r.day}日目 ${escapeHtml(r.target || '?')} → ${escapeHtml(r.result === 'HUMAN' ? '人狼ではない' : r.result === 'WEREWOLF' ? '人狼' : r.result)}</div>`).join('');
+        `<div class="paper-inset" style="padding:6px 10px;margin-bottom:4px;font-size:0.85rem">${r.day}日目 ${escapeHtml(r.target || '?')} → ${escapeHtml(resultLabel(r.result))}</div>`).join('');
     }
     html += `<div class="paper panel"><h3>自分のAI</h3>${know}</div>`;
   }
@@ -673,12 +695,12 @@ function eventHtml(e) {
     case 'attack_vote': return `<div class="event-sys event-whisper">🐺 ${escapeHtml(who)} → ${escapeHtml(to)}</div>`;
     case 'execute': return `<div class="event-sys">⚖ ${to ? escapeHtml(to) + 'が' : ''}${escapeHtml(e.text)}</div>`;
     case 'attack': return `<div class="event-sys">🌙 ${to ? escapeHtml(to) + 'が' : ''}${escapeHtml(e.text)}</div>`;
-    case 'divine_result': return `<div class="event-sys">🔮 占い: ${escapeHtml(to)} → ${escapeHtml(e.result)}</div>`;
-    case 'medium_result': return `<div class="event-sys">🕯 霊媒: ${escapeHtml(to)} → ${escapeHtml(e.result)}</div>`;
+    case 'divine_result': return `<div class="event-sys">🔮 占い: ${escapeHtml(to)} → ${escapeHtml(resultLabel(e.result))}</div>`;
+    case 'medium_result': return `<div class="event-sys">🕯 霊媒: ${escapeHtml(to)} → ${escapeHtml(resultLabel(e.result))}</div>`;
     case 'guard': return `<div class="event-sys">🛡 護衛: ${escapeHtml(who)} → ${escapeHtml(to)}</div>`;
     case 'game_start': return `<div class="event-sys">🚩 ${escapeHtml(e.text)}</div>`;
     case 'day': return '';
-    case 'game_end': return `<div class="event-sys">🏁 ${escapeHtml(e.text)} ${escapeHtml(e.team || '')}</div>`;
+    case 'game_end': return `<div class="event-sys">🏁 ${escapeHtml(e.text)} ${escapeHtml(teamLabel(e.team))}</div>`;
     case 'owner_advice': return `<div class="consult-msg mine" style="align-self:stretch">${escapeHtml(e.text)}<div class="meta">あなた → AI</div></div>`;
     case 'owner_note': return `<div class="consult-msg ai" style="align-self:stretch">${escapeHtml(e.text)}<div class="meta">AI → あなた</div></div>`;
     default: return '';
@@ -703,8 +725,20 @@ function bindRoomEvents(data) {
   const bs = $('#btn-start');
   if (bs) bs.onclick = async () => {
     bs.disabled = true; bs.textContent = '開始中…';
-    try { const out = await api(`/api/v1/rooms/${data.room_id}/start`, { method: 'POST', body: '{}' }); state.room = out; renderRoomView(out); }
-    catch (ex) { toast(ex.message); bs.disabled = false; bs.textContent = 'ゲームを開始'; }
+    const revision = routeRevision;
+    try {
+      const out = await api(`/api/v1/rooms/${data.room_id}/start`, { method: 'POST', body: '{}' });
+      if (revision !== routeRevision) return;
+      state.room = out;
+      // 表示内容が同じでも、無効化した開始ボタンは描き直す。
+      const center = $('#room-grid > .col-center');
+      if (center) center.renderedHtml = null;
+      renderRoomView(out);
+    }
+    catch (ex) {
+      if (revision !== routeRevision) return;
+      toast(ex.message); bs.disabled = false; bs.textContent = 'ゲームを開始';
+    }
   };
   const bc = $('#btn-close');
   if (bc) bc.onclick = async () => {
@@ -725,9 +759,7 @@ function bindRoomEvents(data) {
     } catch (ex) { toast(ex.message); }
   };
   const bsh = $('#btn-share');
-  if (bsh) bsh.onclick = () => {
-    navigator.clipboard?.writeText(location.href).then(() => toast('観戦URLをコピーしました'));
-  };
+  if (bsh) bsh.onclick = () => shareUrl(location.href, { clipboard: navigator.clipboard, notify: toast, ask: (m, v) => window.prompt(m, v) });
   const bi = $('#btn-invite');
   if (bi) bi.onclick = async () => {
     try {
@@ -781,10 +813,12 @@ function bindRoomEvents(data) {
     const seat = data.seats.find(s => s.seat_id === ef.dataset.seatId);
     if (!seat) return;
     const skillLimit = rentalCaps.max_skill_length || 200;
-    bindRentalNameCounter(ef.rental_name, ef.querySelector('.rental-name-counter'));
+    const firstBind = !ef.dataset.bound;
+    ef.dataset.bound = '1';
+    if (firstBind) bindRentalNameCounter(ef.rental_name, ef.querySelector('.rental-name-counter'));
     const ec = ef.querySelector('.skill-counter');
     const syncEdit = () => { if (ec) ec.textContent = [...ef.rental_skill.value].length + ' / ' + skillLimit; };
-    ef.rental_skill.addEventListener('input', syncEdit);
+    if (firstBind) ef.rental_skill.addEventListener('input', syncEdit);
     syncEdit();
     ef.onsubmit = (e) => {
       e.preventDefault();
@@ -809,9 +843,21 @@ function bindRoomEvents(data) {
 function stopUpdates() {
   if (!feed) return;
   feed.active = false;
-  feed.es.close();
-  clearInterval(feed.pollTimer);
+  feed.conn.close();
   feed = null;
+}
+
+function showRoomGone() {
+  stopUpdates();
+  destroyMatch();
+  state.room = null;
+  app.onclick = null;
+  headerRoom.textContent = '';
+  viewBadge.hidden = true;
+  connBadge.hidden = true;
+  document.body.classList.remove('connection-lost');
+  document.body.dataset.page = 'room';
+  app.innerHTML = '<div class="page"><div class="paper panel empty"><p>ルームが見つかりません</p><a class="btn" href="#/">トップへ戻る</a></div></div>';
 }
 
 function roomViewKey(data) {
@@ -838,7 +884,7 @@ async function syncRoom(current) {
       }
       const previousRoom = state.room;
       state.room = fresh;
-      if (current.es.readyState === EventSource.OPEN) setConnection(true, false);
+      setConnection(current.conn.isOpen() ? 'live' : 'polling', !(changed || newEvents));
       headerRoom.textContent = fresh.name;
       updateViewBadge(fresh.viewer);
       if (changed) renderRoomView(fresh, newEvents > 0, previousRoom);
@@ -850,8 +896,10 @@ async function syncRoom(current) {
         return;
       }
     } while (current.queued);
-  } catch (_) {
-    setConnection(false);
+  } catch (e) {
+    if (!current.active) return;
+    if (e.status === 404) return showRoomGone();
+    setConnection('off');
     // SSEの再接続または定期確認で再試行する。既存の表示は残す。
   } finally {
     current.syncing = false;
@@ -860,25 +908,22 @@ async function syncRoom(current) {
 
 function subscribeEvents(roomId) {
   stopUpdates();
-  const current = { roomId, catchingUp: true, active: true, syncing: false, queued: false, es: null, pollTimer: null };
+  const current = { roomId, catchingUp: true, active: true, syncing: false, queued: false, conn: null };
   feed = current;
-  current.es = new EventSource(`/api/v1/rooms/${roomId}/events`);
   connBadge.hidden = false;
-  setConnection(true);
-  current.es.addEventListener('room', () => syncRoom(current));
-  current.es.onopen = () => {
-    if (!current.active) return;
-    current.catchingUp = true;
-    setConnection(true);
-    syncRoom(current);
-  };
-  current.es.onerror = () => {
-    if (!current.active) return;
-    current.catchingUp = true;
-    setConnection(false);
-  };
-  // SSEが中継で滞留した場合にも履歴カーソルから追いつく。
-  current.pollTimer = setInterval(() => syncRoom(current), 10000);
+  setConnection('live');
+  current.conn = createFeed(`/api/v1/rooms/${roomId}/events`, {
+    onSync: () => syncRoom(current),
+    onOpen: () => {
+      current.catchingUp = true;
+      setConnection('live');
+      syncRoom(current);
+    },
+    onDisconnect: () => {
+      current.catchingUp = true;
+      setConnection('off');
+    },
+  });
 }
 
 // ---- テーブル観戦 ----
@@ -920,11 +965,19 @@ function renderMatch(data, hasNewEvents = false, previousRoom = null) {
     app.onclick = handleMatchClick;
   }
   const ui = matchUI;
-  ui.timeline = visibleTimeline(state.events);
-  ui.total = ui.timeline.length;
-  // 終了試合は履歴を時間進行で再生する。途中から見た場合は自動で最初から流す。
+  const timeline = visibleTimeline(state.events);
+  ui.pos = resumePosition(ui.timeline, ui.pos, timeline, data.status);
+  ui.timeline = timeline;
+  ui.total = timeline.length;
+  // 終了試合を開いた場合は最初から自動再生し、観戦中に終わった場合は末尾へ進める。
   const replayable = REPLAYABLE_STATUS.includes(data.status);
-  if (ui.pos > ui.total) ui.pos = ui.total;
+  if (endedWhileWatching(ui.status, data.status)) {
+    clearTimeout(ui.liveTimer);
+    ui.liveTimer = null;
+    ui.mode = 'replay';
+    ui.pos = ui.total;
+    ui.replay.started = true;
+  }
   const events = ui.timeline.slice(0, Math.min(ui.pos, ui.total));
   ui.viewEvents = events;
   // 再生中はカーソル位置の部屋状態を合成し、最後まで来たら実データ（勝敗・役職）を見せる。
@@ -1211,9 +1264,10 @@ function renderRoomMenu() {
 }
 
 
-function setConnection(connected, render = true) {
+function setConnection(mode, render = true) {
+  const connected = mode !== 'off';
   const changed = document.body.classList.contains('connection-lost') === connected;
-  connBadge.textContent = connected ? '接続中' : '更新待ち';
+  connBadge.textContent = CONNECTION_LABEL[mode];
   connBadge.classList.toggle('off', !connected);
   document.body.classList.toggle('connection-lost', !connected);
   if (changed && render && matchUI && state.room) renderMatch(state.room);
@@ -1227,5 +1281,14 @@ document.addEventListener('visibilitychange', () => {
   document.body.classList.toggle('tab-hidden', document.hidden);
   if (!document.hidden && feed) { feed.catchingUp = true; syncRoom(feed); }
 });
+app.addEventListener('compositionstart', e => { composingField = e.target; });
+app.addEventListener('compositionend', () => {
+  composingField = null;
+  // 確定した文字が入力欄へ反映されてから、保留した更新を描く。
+  setTimeout(() => { if (state.room && $('#room-grid')) renderRoomView(state.room); });
+});
 window.addEventListener('hashchange', route);
+window.addEventListener('pagehide', stopUpdates);
+// 戻る操作でページが復元された場合は、片付けた接続を張り直す。
+window.addEventListener('pageshow', e => { if (e.persisted) route(); });
 route();

@@ -33,7 +33,36 @@ type Manager struct {
 	sessions   map[string]*Session
 	seatTokens sync.Map // トークン→*Seat。r.muの内側でも書き込めるようsync.Mapにする。
 	seatConns  sync.Map // *Seat → *model.Connection（ゲーム開始時に束ねる）
+	// drainMu は games.Add を停止開始より前に限定する。r.mu より先に取る。
+	drainMu  sync.Mutex
+	draining bool
+	games    sync.WaitGroup
+
+	now           func() time.Time // テストで時刻を差し替える。nilならtime.Now
+	sweepInterval time.Duration
+	sweepOnce     sync.Once
 }
+
+// BeginShutdown 以降はルームの作成・参加・開始と、レンタルAIの再接続を拒否する。
+func (m *Manager) BeginShutdown() {
+	m.drainMu.Lock()
+	defer m.drainMu.Unlock()
+	m.draining = true
+}
+
+func (m *Manager) isShuttingDown() bool {
+	m.drainMu.Lock()
+	defer m.drainMu.Unlock()
+	return m.draining
+}
+
+// Wait は開始済みゲームが対戦記録の保存まで終えるのを待つ。BeginShutdown の後に呼ぶ。
+func (m *Manager) Wait() {
+	m.games.Wait()
+}
+
+// ErrShuttingDown はサーバ停止準備中の操作を拒否する。
+var ErrShuttingDown = errors.New("サーバは停止準備中です")
 
 // RentalDriver はレンタルAIの実行管理を抽象化する。
 // room は呼び出しだけを担い、実装は rental パッケージが提供する。
@@ -103,6 +132,11 @@ func genToken(bytesLen int) string {
 	return hex.EncodeToString(b)
 }
 
+// newRoomID は非公開ルームの招待コードを兼ねるため、推測できない乱数で作る。
+func newRoomID() string {
+	return ulid.MustNew(ulid.Timestamp(time.Now()), rand.Reader).String()
+}
+
 // ---- セッション ----
 
 // GetOrCreateSession はCookie相当のトークンを解決する。無ければ新規発行する。
@@ -112,10 +146,15 @@ func (m *Manager) GetOrCreateSession(token string) (*Session, bool) {
 	defer m.mu.Unlock()
 	if token != "" {
 		if s, ok := m.sessions[token]; ok {
+			s.lastSeen = m.clock()
 			return s, false
 		}
 	}
-	s := &Session{Token: genToken(16), UserID: "u-" + ulid.Make().String(), Created: time.Now()}
+	m.startSweeper()
+	if len(m.sessions) >= maxSessions {
+		m.evictSessionLocked()
+	}
+	s := &Session{Token: genToken(16), UserID: "u-" + ulid.Make().String(), Created: m.clock(), lastSeen: m.clock()}
 	m.sessions[s.Token] = s
 	return s, true
 }
@@ -176,6 +215,9 @@ func normalizeRentalProfile(name, skill string) (string, string, error) {
 
 // CreateRoom は部屋を作り、作成者をホストとして登録する。
 func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
+	if m.isShuttingDown() {
+		return nil, ErrShuttingDown
+	}
 	p.RoomName = strings.TrimSpace(p.RoomName)
 	p.UserName = strings.TrimSpace(p.UserName)
 	if p.RoomName == "" {
@@ -200,10 +242,16 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 		return nil, err
 	}
 
+	m.startSweeper()
+	m.pruneExpired()
 	m.mu.Lock()
-	sess.Name = p.UserName
+	if m.activeRoomsLocked() >= maxActiveRooms {
+		m.mu.Unlock()
+		return nil, ErrTooManyRooms
+	}
+	sess.setName(p.UserName)
 	r := &Room{
-		ID:        ulid.Make().String(),
+		ID:        newRoomID(),
 		Name:      p.RoomName,
 		Config:    cfg,
 		AgentCnt:  p.AgentCount,
@@ -213,7 +261,7 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 		HostID:    sess.UserID,
 		Members:   map[string]*Member{},
 		Events:    []*Event{},
-		createdAt: time.Now(),
+		createdAt: m.clock(),
 		subs:      map[int]*subscriber{},
 		settings:  settings,
 	}
@@ -271,7 +319,7 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 			m.mu.Lock()
 			delete(m.rooms, r.ID)
 			m.mu.Unlock()
-			return nil, errors.New("レンタルAIの空き枠が足りません。作成するAIの数を減らしてください")
+			return nil, ErrRentalSlots
 		}
 	default:
 		m.mu.Lock()
@@ -301,6 +349,7 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 			seat.RentalSkill = agent.Skill
 			seat.RentalState = "preparing"
 			seat.InternalToken = genToken(24)
+			m.reserveRentalLocked(r)
 			rentalSeats = append(rentalSeats, seat)
 		}
 	case p.AgentSource == "" || p.AgentSource == "external":
@@ -397,6 +446,9 @@ func (m *Manager) ListRooms(status, query string) []map[string]any {
 
 // Join はユーザーを部屋へ入室させる。mode=participate なら空席を1つ確保する。
 func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalName, rentalSkill string) (*Member, error) {
+	if m.isShuttingDown() {
+		return nil, ErrShuttingDown
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, ErrNameRequired
@@ -404,9 +456,10 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 	if len([]rune(name)) > maxUserNameLen {
 		return nil, ErrNameTooLong
 	}
-	m.mu.Lock()
-	sess.Name = name
-	m.mu.Unlock()
+	if mode != "participate" && mode != "spectate" {
+		return nil, ErrInvalidInput
+	}
+	sess.setName(name)
 
 	// レンタル可否の確認はr.mu取得前に行う（ロック順 m.mu → r.mu を守るため）。
 	// Config/AgentCntは作成後不変なのでロックなしで読める。既存メンバーの再入室では
@@ -430,12 +483,19 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if m.expireLocked(r) {
+		return nil, ErrRoomExpired
+	}
 	if r.archived || r.Status == StatusClosed || r.Status == StatusFinished || r.Status == StatusAborted {
 		return nil, ErrAlreadyStarted
 	}
-	if member, ok := r.Members[sess.UserID]; ok {
+	member := r.Members[sess.UserID]
+	if member != nil {
 		member.Name = name
-		return member, nil
+		// 観戦中のメンバーが参加を求めた場合は、席の割り当てへ進む。
+		if mode != "participate" || member.SeatID != "" {
+			return member, nil
+		}
 	}
 	var available *Seat
 	if mode == "participate" {
@@ -446,10 +506,16 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 		if available == nil {
 			return nil, ErrRoomFull
 		}
+		if agentSource == "rental" && !r.rentalDeadline.IsZero() && !m.clock().Before(r.rentalDeadline) {
+			return nil, ErrRentalReservationExpired
+		}
 	}
-	member := &Member{UserID: sess.UserID, Name: name, IsHost: false, Joined: time.Now()}
-	r.Members[sess.UserID] = member
+	if member == nil {
+		member = &Member{UserID: sess.UserID, Name: name, Joined: time.Now()}
+		r.Members[sess.UserID] = member
+	}
 	if available != nil {
+		available.RentalError = ""
 		switch agentSource {
 		case "", "external":
 		case "rental":
@@ -459,9 +525,7 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 			available.RentalSkill = rentalSkill
 			available.RentalState = "preparing"
 			available.InternalToken = genToken(24)
-		default:
-			delete(r.Members, sess.UserID)
-			return nil, ErrInvalidInput
+			m.reserveRentalLocked(r)
 		}
 		available.UserID = sess.UserID
 		available.UserName = name
@@ -477,6 +541,16 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 		}
 	}
 	return member, nil
+}
+
+// resetOccupant は前の利用者の情報を残さず、席を空席に戻す。
+func (s *Seat) resetOccupant() {
+	s.UserID, s.UserName = "", ""
+	s.Connected, s.Claimed = false, false
+	s.Team, s.Original = "", ""
+	s.Source = "external"
+	s.RentalName, s.RentalSkill, s.RentalState, s.RentalError = "", "", "", ""
+	s.InternalToken = ""
 }
 
 // freeSeatLocked は r.mu 保持中に呼ぶ。
@@ -506,11 +580,18 @@ func (m *Manager) AgentJoin(roomID, token string, conn *model.Connection) error 
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !containsSeat(r.Seats, seat) {
+	if m.expireLocked(r) {
+		return ErrRoomExpired
+	}
+	// トークン照合後に退室で再発行されうるため、ロック内で照合し直す。
+	if !containsSeat(r.Seats, seat) || seat.Token != token {
 		return ErrInvalidToken
 	}
 	if r.Status != StatusWaiting {
 		return ErrAlreadyStarted
+	}
+	if seat.UserID == "" && seat.ManagedBy == "" {
+		return ErrInvalidToken
 	}
 	if seat.Source == "rental" {
 		// レンタル席には内部ワーカー専用トークンでのみ接続する。seat_tokenを知っていても外部からは入れない。
@@ -595,7 +676,7 @@ func (m *Manager) checkRentalUsable(r *Room, userID string) error {
 		return ErrInvalidInput
 	}
 	if m.countRentalSeats(userID, r.ID) >= maxRentalPerUser {
-		return errors.New("レンタルAIを利用中のルームがすでにあります")
+		return ErrRentalInUse
 	}
 	return nil
 }
@@ -682,6 +763,9 @@ func (m *Manager) updateRentalState(roomID, seatID, token, state, msg string) {
 // UpdateRental は待機中のレンタル席の名前・SKILLを更新し、接続をやり直す。
 // seatIDが空なら本人の席を選び、追加席は管理する部屋主だけが変更できる。
 func (m *Manager) UpdateRental(r *Room, sess *Session, seatID, name, skill string) error {
+	if m.isShuttingDown() {
+		return ErrShuttingDown
+	}
 	if sess == nil {
 		return ErrNotAllowed
 	}
@@ -689,8 +773,14 @@ func (m *Manager) UpdateRental(r *Room, sess *Session, seatID, name, skill strin
 	if err != nil {
 		return err
 	}
+	// 失敗した席は枠を手放すため、再試行もルーム作成の空き枠確認と直列化する。
+	m.rentalMu.Lock()
+	defer m.rentalMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if m.expireLocked(r) {
+		return ErrRoomExpired
+	}
 	if r.Status != StatusWaiting {
 		return ErrAlreadyStarted
 	}
@@ -723,28 +813,42 @@ func (m *Manager) UpdateRental(r *Room, sess *Session, seatID, name, skill strin
 
 // Start はホスト操作でゲームを開始する。
 func (m *Manager) Start(r *Room, sess *Session) error {
+	if err := m.reserveStart(r, sess); err != nil {
+		return err
+	}
+	return m.startGame(r)
+}
+
+// reserveStart は開始条件を確認し、ゲームを終了待ちの対象に登録する。
+func (m *Manager) reserveStart(r *Room, sess *Session) error {
+	// 停止判定と games.Add の間に BeginShutdown が割り込まないよう、登録まで保持する。
+	m.drainMu.Lock()
+	defer m.drainMu.Unlock()
+	if m.draining {
+		return ErrShuttingDown
+	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	// 期限切れの判定と状態遷移を同じロック内で行い、定期処理との競合を防ぐ。
+	if m.expireLocked(r) {
+		return ErrRoomExpired
+	}
 	if r.Status != StatusWaiting {
-		r.mu.Unlock()
 		return ErrAlreadyStarted
 	}
 	if sess == nil || sess.UserID != r.HostID {
-		r.mu.Unlock()
 		return ErrNotHost
 	}
 	if r.connectedCount() != r.AgentCnt {
-		r.mu.Unlock()
 		return ErrNotReady
 	}
 	r.Status = StatusStarting
-	r.mu.Unlock()
-
-	m.startGame(r)
+	m.games.Add(1)
 	return nil
 }
 
 // startGame は席の接続からゲームを生成して非同期で進行する。
-func (m *Manager) startGame(r *Room) {
+func (m *Manager) startGame(r *Room) error {
 	r.mu.Lock()
 	conns := make([]model.Connection, 0, len(r.Seats))
 	for _, s := range r.sortedSeats() {
@@ -756,7 +860,8 @@ func (m *Manager) startGame(r *Room) {
 		r.Status = StatusWaiting
 		r.mu.Unlock()
 		m.broadcast(r)
-		return
+		m.games.Done()
+		return ErrNotReady
 	}
 	game := logic.NewGame(&r.Config, r.settings, conns)
 	r.game = game
@@ -780,6 +885,7 @@ func (m *Manager) startGame(r *Room) {
 	game.SetObserver(observer.NewComposite(recorder, m.newObserve()))
 
 	go func() {
+		defer m.games.Done()
 		win := game.Start()
 		r.mu.Lock()
 		if win == model.T_NONE {
@@ -790,6 +896,7 @@ func (m *Manager) startGame(r *Room) {
 			r.WinSide = string(win)
 		}
 		r.finishedAt = time.Now()
+		m.releaseGameLocked(r)
 		r.mu.Unlock()
 		if err := m.saveReplay(r); err != nil {
 			slog.Error("対戦記録を保存できませんでした", "room", r.ID, "error", err)
@@ -798,6 +905,7 @@ func (m *Manager) startGame(r *Room) {
 		m.closeSubscribers(r)
 		slog.Info("ルームのゲームが終了しました", "room", r.ID, "win", win)
 	}()
+	return nil
 }
 
 // Claim はキーフレーズを検証して所有者の視点を解放する。
@@ -840,19 +948,9 @@ func (m *Manager) Leave(r *Room, sess *Session) error {
 	}
 	if member.IsHost {
 		// ホスト退出は部屋を閉じる扱いにする。
-		r.Status = StatusClosed
-		for _, seat := range r.Seats {
-			if old, ok := m.seatConns.LoadAndDelete(seat); ok {
-				old.(*model.Connection).Conn.Close()
-			}
-			if seat.Source == "rental" {
-				if d := m.rentalDriver(); d != nil {
-					d.Detach(seat)
-				}
-				seat.RentalState = "failed"
-			}
-		}
-		m.closeSubscribersLocked(r)
+		delete(r.Members, sess.UserID)
+		m.closeRoomLocked(r, "")
+		return nil
 	} else if seat := r.seatByUser(sess.UserID); seat != nil {
 		if old, ok := m.seatConns.LoadAndDelete(seat); ok {
 			old.(*model.Connection).Conn.Close()
@@ -862,16 +960,13 @@ func (m *Manager) Leave(r *Room, sess *Session) error {
 				d.Detach(seat)
 			}
 		}
-		seat.UserID = ""
-		seat.UserName = ""
-		seat.Connected = false
-		seat.Team = ""
-		seat.Original = ""
-		seat.Source = "external"
-		seat.RentalName = ""
-		seat.RentalSkill = ""
-		seat.RentalState = ""
-		seat.InternalToken = ""
+		seat.resetOccupant()
+		// 退室者が知る招待情報で次の利用者の席へ入れないようにする。
+		m.seatTokens.Delete(seat.Token)
+		seat.Token = genToken(24)
+		seat.KeyPhrase = genToken(6)
+		seat.Inbox = model.NewOwnerInbox()
+		m.seatTokens.Store(seat.Token, seat)
 		member.SeatID = ""
 	}
 	delete(r.Members, sess.UserID)
@@ -889,19 +984,7 @@ func (m *Manager) Close(r *Room, sess *Session) error {
 	if r.Status != StatusWaiting {
 		return ErrAlreadyStarted
 	}
-	r.Status = StatusClosed
-	for _, seat := range r.Seats {
-		if old, ok := m.seatConns.LoadAndDelete(seat); ok {
-			old.(*model.Connection).Conn.Close()
-		}
-		if seat.Source == "rental" {
-			if d := m.rentalDriver(); d != nil {
-				d.Detach(seat)
-			}
-		}
-	}
-	m.broadcastLocked(r)
-	m.closeSubscribersLocked(r)
+	m.closeRoomLocked(r, "")
 	return nil
 }
 
@@ -919,6 +1002,10 @@ func (m *Manager) SendAdvice(r *Room, sess *Session, text string) error {
 	if seat == nil || r.Status != StatusRunning || !seat.Alive {
 		r.mu.Unlock()
 		return ErrNotAllowed
+	}
+	if err := m.countAdviceLocked(seat); err != nil {
+		r.mu.Unlock()
+		return err
 	}
 	seat.Inbox.Push(text)
 	idx := seat.AgentIdx
@@ -939,7 +1026,7 @@ func (m *Manager) History(r *Room, sess *Session, cursor int) ([]*Event, int) {
 			continue
 		}
 		if r.canSee(e, sess) {
-			out = append(out, e)
+			out = append(out, r.viewOf(e, sess))
 		}
 	}
 	return out, r.seq
@@ -951,6 +1038,9 @@ func (m *Manager) History(r *Room, sess *Session, cursor int) ([]*Event, int) {
 func (m *Manager) Subscribe(r *Room, sess *Session) (<-chan json.RawMessage, func(), bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if len(r.subs) >= maxSubscribersPerRoom {
+		return nil, nil, false
+	}
 	r.nextSub++
 	sub := &subscriber{ch: make(chan json.RawMessage, 64), session: sess}
 	r.subs[r.nextSub] = sub
@@ -993,7 +1083,7 @@ func (m *Manager) broadcastEventLocked(r *Room, e *Event) {
 		if !r.canSee(e, s.session) {
 			continue
 		}
-		payload, _ := json.Marshal(map[string]any{"type": "event", "event": e, "seq": r.seq})
+		payload, _ := json.Marshal(map[string]any{"type": "event", "event": r.viewOf(e, s.session), "seq": r.seq})
 		select {
 		case s.ch <- payload:
 		default:
