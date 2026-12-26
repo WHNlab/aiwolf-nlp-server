@@ -40,7 +40,7 @@ func runGame(t *testing.T, config model.Config, id string, agents []model.AgentV
 	t.Helper()
 	jsonLogger := service.NewJSONLogger(config)
 	gameLogger := service.NewGameLogger(config)
-	realtime := service.NewRealtimeBroadcaster(config)
+	realtime := newRealtime(t, config)
 	if realtime == nil {
 		t.Fatal("リアルタイムブロードキャスターを初期化できません")
 	}
@@ -133,7 +133,7 @@ func TestSameNameGamesDoNotOverwrite(t *testing.T) {
 
 	gameLogger := service.NewGameLogger(config)
 	jsonLogger := service.NewJSONLogger(config)
-	realtime := service.NewRealtimeBroadcaster(config)
+	realtime := newRealtime(t, config)
 	ids := []string{"game-one", "game-two"}
 	for _, id := range ids {
 		gameLogger.TrackStartGame(id, agents)
@@ -314,4 +314,14 @@ func TestGameLogCannotBeForged(t *testing.T) {
 	if strings.Contains(output.String(), "team=victim") {
 		t.Errorf("偽の行が読まれています: %s", output)
 	}
+}
+
+func newRealtime(t *testing.T, config model.Config) *service.RealtimeBroadcaster {
+	t.Helper()
+	realtime, err := service.NewRealtimeBroadcaster(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(realtime.Close)
+	return realtime
 }

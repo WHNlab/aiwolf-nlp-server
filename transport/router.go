@@ -31,10 +31,6 @@ func (s *Server) buildRouter() *gin.Engine {
 			s.serveRawFiles(router, "/tts", s.config.TTSBroadcaster.SegmentDir)
 		}
 	}
-	if s.config.TTSBroadcaster.Enable {
-		go s.ttsBroadcaster.Start()
-	}
-
 	s.registerAPI(router)
 	return router
 }

@@ -59,7 +59,10 @@ func newTestTTS(t *testing.T, handler http.Handler, ffmpeg string, timeout time.
 		// 再生時間が長くても、ゲーム側が待たされないことを確かめる値。
 		FfprobePath: writeScript(t, "echo 0.9"),
 	}
-	return NewTTSBroadcaster(config)
+	tts := NewTTSBroadcaster(config)
+	tts.retention = func(time.Duration) time.Duration { return time.Hour }
+	t.Cleanup(tts.Close)
+	return tts
 }
 
 const fakeFfmpeg = `for last; do :; done; : > "$last"`
@@ -67,7 +70,7 @@ const fakeFfmpeg = `for last; do :; done; : > "$last"`
 func waitDone(t *testing.T, stream *Stream) {
 	t.Helper()
 	select {
-	case <-stream.done:
+	case <-stream.finalized:
 	case <-time.After(30 * time.Second):
 		t.Fatal("ワーカーが終了しません")
 	}
@@ -129,9 +132,6 @@ func TestTTSDoesNotBlockGameAndKeepsOrder(t *testing.T) {
 	if got := strings.Count(string(playlist), ".ts"); got != len(want) {
 		t.Errorf("セグメント数が不正です: %d", got)
 	}
-	if tts.getStream("g") != nil {
-		t.Error("終了したストリームが残っています")
-	}
 }
 
 // #21
@@ -179,4 +179,54 @@ func TestTTSDropsWhenQueueIsFull(t *testing.T) {
 	}
 	close(release)
 	waitDone(t, stream)
+}
+
+// #50
+func TestTTSPlaylistIsTerminatedAndKeptForViewers(t *testing.T) {
+	tts := newTestTTS(t, &fakeVoicevox{}, fakeFfmpeg, 5*time.Second)
+	tts.CreateStream("g")
+	stream := tts.getStream("g")
+	tts.BroadcastText("g", "a", 1)
+	tts.CloseStream("g")
+	waitDone(t, stream)
+
+	playlist, err := os.ReadFile(filepath.Join(tts.getSegmentDir("g"), playlistFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(playlist), "#EXT-X-ENDLIST\n") || strings.Count(string(playlist), ".ts") != 1 {
+		t.Errorf("終端が不正です: %s", playlist)
+	}
+	if tts.getStream("g") == nil {
+		t.Error("猶予中にストリームが解放されています")
+	}
+
+	tts.Close()
+	select {
+	case <-stream.done:
+	default:
+		t.Error("停止後もワーカーが残っています")
+	}
+}
+
+// #49
+func TestTTSReleasesStreamAfterRetention(t *testing.T) {
+	tts := newTestTTS(t, &fakeVoicevox{}, fakeFfmpeg, 5*time.Second)
+	tts.retention = func(time.Duration) time.Duration { return 0 }
+	tts.CreateStream("g")
+	stream := tts.getStream("g")
+	tts.BroadcastText("g", "a", 1)
+	tts.CloseStream("g")
+	select {
+	case <-stream.done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("ワーカーが終了しません")
+	}
+
+	if tts.getStream("g") != nil {
+		t.Error("終了したストリームが残っています")
+	}
+	if _, err := os.Stat(tts.getSegmentDir("g")); !os.IsNotExist(err) {
+		t.Errorf("セグメントが残っています: %v", err)
+	}
 }

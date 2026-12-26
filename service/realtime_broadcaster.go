@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,6 +18,12 @@ type RealtimeBroadcaster struct {
 	config model.RealtimeBroadcasterConfig
 	data   sync.Map
 	listMu sync.Mutex
+
+	// 遅延書き出しのワーカーを停止時に待つための状態。
+	closeMu sync.Mutex
+	closed  bool
+	flush   chan struct{} // 閉じると残りの遅延を打ち切る。
+	workers sync.WaitGroup
 }
 
 type RealtimeBroadcasterLog struct {
@@ -28,22 +35,32 @@ type RealtimeBroadcasterLog struct {
 	updatedAt time.Time
 	// 追記に失敗すると行が欠けるため、次回は全体を書き直す。
 	needsRewrite bool
+
+	// 以下は遅延が有効な場合だけ使う。done が nil なら即時に書き出す。
+	pending []delayedLine
+	ending  bool
+	wake    chan struct{}
+	done    chan struct{}
 }
 
-func NewRealtimeBroadcaster(config model.Config) *RealtimeBroadcaster {
+type delayedLine struct {
+	data string
+	due  time.Time
+}
+
+func NewRealtimeBroadcaster(config model.Config) (*RealtimeBroadcaster, error) {
 	rb := &RealtimeBroadcaster{
 		config: config.RealtimeBroadcaster,
+		flush:  make(chan struct{}),
 	}
 	if err := os.MkdirAll(rb.config.OutputDir, 0755); err != nil {
-		slog.Error("出力ディレクトリの作成に失敗しました", "error", err)
-		return nil
+		return nil, fmt.Errorf("出力ディレクトリの作成に失敗しました: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(rb.config.OutputDir, "games.json"), []byte("[]"), 0644); err != nil {
-		slog.Error("ゲーム一覧ファイルの初期化に失敗しました", "error", err)
-		return nil
+		return nil, fmt.Errorf("ゲーム一覧ファイルの初期化に失敗しました: %w", err)
 	}
 	slog.Info("リアルタイムブロードキャスターを初期化しました", "output_dir", rb.config.OutputDir)
-	return rb
+	return rb, nil
 }
 
 func (rb *RealtimeBroadcaster) TrackStartGame(id string, agents []model.AgentView) {
@@ -64,22 +81,120 @@ func (rb *RealtimeBroadcaster) TrackStartGame(id string, agents []model.AgentVie
 		slog.Error("ゲームファイルの作成に失敗しました", "game_id", id, "path", gameLog.file.path(), "error", err)
 	}
 
+	rb.closeMu.Lock()
+	defer rb.closeMu.Unlock()
+	if rb.config.Delay > 0 && !rb.closed {
+		gameLog.wake = make(chan struct{}, 1)
+		gameLog.done = make(chan struct{})
+		rb.workers.Add(1)
+		go rb.runDelayed(gameLog)
+	}
 	rb.data.Store(id, gameLog)
 }
 
+// TrackEndGame は遅延中のパケットがあれば、書き出し終えた後の確定をワーカーに任せて戻る。
 func (rb *RealtimeBroadcaster) TrackEndGame(id string) error {
 	gameLogInterface, exists := rb.data.Load(id)
 	if !exists {
 		return nil
 	}
 	gameLog := gameLogInterface.(*RealtimeBroadcasterLog)
+	if gameLog.done != nil {
+		gameLog.end()
+		return nil
+	}
+	return rb.finish(gameLog)
+}
+
+// Close は遅延中のパケットを直ちに書き出し、ワーカーの終了を待つ。
+func (rb *RealtimeBroadcaster) Close() {
+	rb.closeMu.Lock()
+	if !rb.closed {
+		rb.closed = true
+		close(rb.flush)
+		rb.data.Range(func(_, value any) bool {
+			if gameLog := value.(*RealtimeBroadcasterLog); gameLog.done != nil {
+				gameLog.end()
+			}
+			return true
+		})
+	}
+	rb.closeMu.Unlock()
+	rb.workers.Wait()
+}
+
+func (l *RealtimeBroadcasterLog) end() {
+	l.logsMu.Lock()
+	l.ending = true
+	l.logsMu.Unlock()
+	l.notify()
+}
+
+func (l *RealtimeBroadcasterLog) notify() {
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+// finish は終了したゲームを一覧から外す。
+func (rb *RealtimeBroadcaster) finish(gameLog *RealtimeBroadcasterLog) error {
 	gameLog.logsMu.Lock()
 	err := gameLog.file.saveFinal([]byte(strings.Join(gameLog.logs, "\n")))
 	gameLog.logsMu.Unlock()
 
+	rb.data.Delete(gameLog.id)
 	rb.writeGamesListFile()
-	rb.data.Delete(id)
 	return err
+}
+
+// runDelayed はゲームごとに1つだけ動き、発生順を保ったまま遅らせて書き出す。
+func (rb *RealtimeBroadcaster) runDelayed(gameLog *RealtimeBroadcasterLog) {
+	defer rb.workers.Done()
+	defer close(gameLog.done)
+	for {
+		gameLog.logsMu.Lock()
+		if len(gameLog.pending) == 0 {
+			ending := gameLog.ending
+			gameLog.logsMu.Unlock()
+			if ending {
+				break
+			}
+			<-gameLog.wake
+			continue
+		}
+		next := gameLog.pending[0]
+		gameLog.logsMu.Unlock()
+
+		timer := time.NewTimer(time.Until(next.due))
+		select {
+		case <-timer.C:
+		case <-rb.flush:
+			timer.Stop()
+		}
+
+		gameLog.logsMu.Lock()
+		gameLog.pending = gameLog.pending[1:]
+		gameLog.writeLine(next.data)
+		gameLog.logsMu.Unlock()
+		rb.writeGamesListFile()
+	}
+	rb.finish(gameLog)
+}
+
+// writeLine は logsMu を保持して呼ぶ。
+func (l *RealtimeBroadcasterLog) writeLine(line string) {
+	// 毎パケットでの全書き換え（パケット数に対しO(n^2)）を避け、新規行のみ追記する。
+	firstLine := len(l.logs) == 0
+	l.logs = append(l.logs, line)
+	l.updatedAt = time.Now()
+	if l.needsRewrite {
+		l.needsRewrite = l.file.save([]byte(strings.Join(l.logs, "\n"))) != nil
+	} else if err := appendGameFileLine(l.file, line, firstLine); err != nil {
+		slog.Error("ゲームファイルへの追記に失敗しました", "game_id", l.id, "path", l.file.path(), "error", err)
+		l.needsRewrite = true
+	}
+	slog.Info("JSONLファイルにブロードキャストを保存しました", "game_id", l.id)
 }
 
 // Emit はゲーム状態スナップショットとイベント固有の情報からパケットを組み立てて配信する。
@@ -112,21 +227,18 @@ func (rb *RealtimeBroadcaster) Emit(id string, state model.GameState, event stri
 		slog.Error("パケットのJSON化に失敗しました", "error", err)
 		return
 	}
-	// 毎パケットでの全書き換え（パケット数に対しO(n^2)）を避け、新規行のみ追記する。
-	// 結果のファイルは従来と同一（"\n"区切り）。1ゲームの書き込みは所有goroutineで直列。
-	firstLine := len(gameLog.logs) == 0
-	gameLog.logs = append(gameLog.logs, string(data))
-	gameLog.updatedAt = time.Now()
-	if gameLog.needsRewrite {
-		gameLog.needsRewrite = gameLog.file.save([]byte(strings.Join(gameLog.logs, "\n"))) != nil
-	} else if err := appendGameFileLine(gameLog.file, string(data), firstLine); err != nil {
-		slog.Error("ゲームファイルへの追記に失敗しました", "game_id", id, "path", gameLog.file.path(), "error", err)
-		gameLog.needsRewrite = true
+	if gameLog.done != nil {
+		if !gameLog.ending {
+			gameLog.pending = append(gameLog.pending, delayedLine{data: string(data), due: time.Now().Add(rb.config.Delay)})
+		}
+		gameLog.logsMu.Unlock()
+		gameLog.notify()
+		return
 	}
+	gameLog.writeLine(string(data))
 	gameLog.logsMu.Unlock()
 
 	rb.writeGamesListFile()
-	slog.Info("JSONLファイルにブロードキャストを保存しました", "game_id", id)
 }
 
 func appendGameFileLine(f *logFile, line string, firstLine bool) (err error) {
