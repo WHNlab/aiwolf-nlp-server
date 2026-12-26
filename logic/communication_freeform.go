@@ -12,11 +12,12 @@ import (
 )
 
 type TalkSubmission struct {
-	Agent *model.Agent
-	Text  string
-	Note  string
-	Err   error
-	Time  time.Time
+	Agent      *model.Agent
+	Text       string
+	Note       string
+	Expression string
+	Err        error
+	Time       time.Time
 	// 切断も発言と同じチャネルで渡し、切断直前の発言が先に処理される順序を保つ
 	Disconnected bool
 }
@@ -89,6 +90,7 @@ func (s *CommunicationSession) runFreeform() {
 						turnMap[submission.Agent]++
 
 						talk := s.buildTalk(submission.Agent, submission.Text, turn, submission.Time)
+						talk.SetExpression(s.request, submission.Expression)
 						s.appendTalk(talk)
 						s.sendTalk(talk)
 						s.logTalk(talk)
@@ -204,14 +206,15 @@ func (s *CommunicationSession) listenForTalks(ctx context.Context, agent *model.
 
 			// ターンベースと同じ解析で {"response","note"} 形式を分離する。
 			// noteを本文へ混入させないため、ここで必ずパースを通す。
-			text, note := parseAgentResponse(raw)
+			text, note, expression := parseAgentResponse(raw)
 			text = strings.TrimSpace(text)
 
 			submission := &TalkSubmission{
-				Agent: agent,
-				Text:  text,
-				Note:  note,
-				Time:  time.Now(),
+				Agent:      agent,
+				Text:       text,
+				Note:       note,
+				Expression: expression,
+				Time:       time.Now(),
 			}
 
 			select {

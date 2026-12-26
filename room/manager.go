@@ -558,6 +558,7 @@ func (s *Seat) resetOccupant() {
 	s.Source = "external"
 	s.RentalName, s.RentalSkill, s.RentalState, s.RentalError = "", "", "", ""
 	s.InternalToken = ""
+	s.photo, s.photoID, s.Expression = nil, "", ""
 }
 
 // freeSeatLocked は r.mu 保持中に呼ぶ。

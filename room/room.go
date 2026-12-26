@@ -71,21 +71,24 @@ const (
 
 // Seat はAIが座る席。SeatContext経由で接続と結びつく。
 type Seat struct {
-	ID        string
-	UserID    string // 席を予約した人間。観戦のみの部屋では空でもよい
-	ManagedBy string // 部屋主が追加したレンタル席。役職などの閲覧権は付与しない
-	UserName  string
-	Team      string // AIがNAME応答で名乗ったチーム名
-	Original  string
-	GameName  string // ゲーム開始後に割り当てられた表示名
-	Token     string // AI接続用の秘密トークン
-	KeyPhrase string // 旧クライアントとの互換用。Webでは席に紐づくセッションで視点を決める
-	Inbox     *model.OwnerInbox
-	Connected bool
-	Claimed   bool // 旧キーフレーズAPIとの互換用
-	AgentIdx  int  // ゲーム開始後のidx。未割当は0
-	Alive     bool
-	Role      string // ゲーム開始後の役職（投影用）
+	ID         string
+	UserID     string // 席を予約した人間。観戦のみの部屋では空でもよい
+	ManagedBy  string // 部屋主が追加したレンタル席。役職などの閲覧権は付与しない
+	UserName   string
+	Team       string // AIがNAME応答で名乗ったチーム名
+	Original   string
+	GameName   string // ゲーム開始後に割り当てられた表示名
+	Token      string // AI接続用の秘密トークン
+	KeyPhrase  string // 旧クライアントとの互換用。Webでは席に紐づくセッションで視点を決める
+	Inbox      *model.OwnerInbox
+	Connected  bool
+	Claimed    bool // 旧キーフレーズAPIとの互換用
+	AgentIdx   int  // ゲーム開始後のidx。未割当は0
+	Alive      bool
+	Role       string // ゲーム開始後の役職（投影用）
+	Expression string
+	photo      []byte
+	photoID    string
 	// レンタルAI用のメタ情報。Source=="rental" の席は内部ワーカーが接続する。
 	Source        string // "external"（既定）または "rental"
 	RentalName    string // ユーザーが付けたAI名
@@ -117,6 +120,7 @@ type Event struct {
 	FromIdx    *int      `json:"from_idx,omitempty"`
 	ToIdx      *int      `json:"to_idx,omitempty"`
 	Text       string    `json:"text,omitempty"`
+	Expression string    `json:"expression,omitempty"`
 	Guarded    *bool     `json:"guarded,omitempty"`
 	Result     string    `json:"result,omitempty"`
 	Team       string    `json:"team,omitempty"`
@@ -374,6 +378,12 @@ func (r *Room) project(sess *Session, private bool) map[string]any {
 			"is_mine":    sess != nil && s.UserID == sess.UserID,
 			"is_managed": sess != nil && s.ManagedBy == sess.UserID,
 			"source":     s.Source,
+		}
+		if s.Expression != "" {
+			entry["expression"] = s.Expression
+		}
+		if s.photoID != "" {
+			entry["avatar_url"] = "/api/v1/rooms/" + r.ID + "/avatars/" + s.ID + "/" + s.photoID
 		}
 		if s.Source == "rental" {
 			entry["rental_name"] = s.RentalName

@@ -67,12 +67,16 @@ export function projectRoom(room, timeline, upto, { revealResult = false } = {})
   view.progress = { ...(room?.progress || {}) };
   const byIdx = new Map(view.seats.map(s => [s.agent_idx, s]));
   // 終了後の部屋データは「最終状態」なので、再生中は生死と日付を最初から積み直す。
-  for (const seat of view.seats) seat.alive = true;
+  for (const seat of view.seats) {
+    seat.alive = true;
+    seat.expression = '';
+  }
   let day = 0;
   let phase = 'starting';
   for (let i = 0; i < n; i++) {
     const e = events[i];
     if (typeof e.day === 'number') day = e.day;
+    if (e.type === 'talk' && byIdx.has(e.from_idx)) byIdx.get(e.from_idx).expression = e.expression || '';
     const next = phaseAfterEvent(e);
     if (next) phase = next;
     if ((e.type === 'execute' || e.type === 'attack') && e.to_idx != null) {

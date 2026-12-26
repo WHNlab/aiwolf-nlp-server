@@ -410,3 +410,67 @@ section.gold { padding: 10px; border-radius: 10px; }
   #quick { align-items: end; }
   #quick + p { grid-column: 2; }
 }
+
+/* 席ごとの顔。写真を使うときも表情を同じ位置で読めるようにする。 */
+.agent-face {
+  position: relative;
+  display: inline-grid;
+  width: 40px;
+  flex: none;
+  aspect-ratio: 1;
+  vertical-align: middle;
+}
+.face-icon { display: block; width: 100%; color: #ffdf86; }
+.face-think { color: #a5dbfa; }
+.face-smile { color: #a6e6ba; }
+.face-surprise { color: #ffbb91; }
+.face-worry { color: #e2ceff; }
+.face-doubt { color: #f8bac5; }
+.agent-face :is(img,canvas) {
+  width: 100%; height: 100%; border: 2px solid #37304c; border-radius: 50%;
+  background: var(--paper); object-fit: cover;
+}
+.agent-face.has-photo .face-icon { position: absolute; bottom: -5%; right: -8%; width: 48%; }
+.tt-robot .agent-face { position: absolute; top: 7%; width: 78%; left: 11%; }
+.tt-robot .agent-face :is(img,canvas) { border-width: 1.5px; }
+.tt-seat.is-dead .agent-face { filter: grayscale(1); }
+.seat-row .agent-face { width: 32px; }
+.seat-detail .agent-face { width: 78px; margin-right: 14px; }
+.speech-heading .agent-face { width: clamp(36px, 5vw, 52px); }
+.avatar-control { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+.avatar-control .agent-face { width: 66px; }
+.avatar-control h3 { margin: 0 0 8px; }
+.face-editor {
+  width:min(470px,calc(100% - 24px)); max-width:none; max-height:calc(100dvh - 24px);
+  border:2px solid var(--edge); border-radius:20px; padding:clamp(14px,4vw,24px);
+  background:var(--paper); color:var(--ink); box-shadow:0 8px 0 #3e29462b;
+  overscroll-behavior:contain;
+}
+.face-editor::backdrop { background:#30273e82; }
+.face-editor form { display:grid; gap:16px; min-width:0; }
+.face-editor .sheet-heading h2 { font-size:1.18rem; }
+.face-editor fieldset { border:0; margin:0; padding:0; min-width:0; }
+.face-editor legend { font-weight:800; padding:0 0 8px; }
+.face-editor :is(p,small) { margin:0; overflow-wrap:anywhere; }
+.photo-picker { display:flex; align-items:center; gap:16px; background:var(--paper-inset); border-radius:16px; padding:14px; }
+.photo-picker > div:last-child { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+.photo-picker small { color:var(--ink-muted); font-size:.75rem; }
+.file-pick { position:relative; cursor:pointer; }
+.face-preview .agent-face { width:clamp(84px,23vw,116px); }
+.photo-crop label { display:grid; grid-template-columns:3em minmax(0,1fr); align-items:center; font-size:.85rem; font-weight:700; }
+.photo-crop input { margin:0; min-height:32px; width:100%; accent-color:var(--mint-ink); }
+.face-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.face-options label { position:relative; cursor:pointer; }
+.face-options label span {
+  display:flex; align-items:center; justify-content:center; gap:6px;
+  border:1px solid var(--paper-edge); padding:8px 4px; min-height:52px;
+  font-weight:700; font-size:.83rem; border-radius:12px;
+}
+.face-options .face-icon { width:32px; }
+.face-options :checked + span { background:var(--mint); box-shadow:inset 0 0 0 2px var(--mint-ink); border-color:transparent; }
+.file-pick:focus-within, .face-options input:focus-visible + span { outline:3px solid var(--focus); outline-offset:2px; }
+@media (max-width:430px) {
+  .face-options label span { flex-direction:column; gap:1px; font-size:.78rem; }
+  .face-editor form { gap:12px; }
+  .face-editor .sheet-heading { flex-wrap:wrap; }
+}

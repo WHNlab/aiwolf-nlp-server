@@ -204,11 +204,18 @@ class RealServerTests(unittest.TestCase):
                             if pending["action"] not in ("TALK", "WHISPER"):
                                 targets = [name for name, status in info["status_map"].items() if status == "ALIVE" and name != info["agent"]]
                                 text = wolf if wolf in targets else targets[0]
-                            cli(i, "act", "--request-id", pending["request_id"], "--text", text, "--note", "CLIテスト")
+                            args = []
+                            if pending["action"] == "TALK" and i == 0 and "expression" not in actions:
+                                text = "考えています"
+                                args = ["--expression", "think"]
+                                actions.add("expression")
+                            cli(i, "act", "--request-id", pending["request_id"], "--text", text, "--note", "CLIテスト", *args)
                 self.assertEqual(len(done), 5)
                 self.assertEqual(len(claimed), 5)
                 self.assertTrue({"TALK", "DIVINE", "VOTE"}.issubset(actions), actions)
                 self.assertTrue(advice_seen)
+                talks = api(0, path + "/history")["events"]
+                self.assertTrue(any(e["type"] == "talk" and e.get("expression") == "think" for e in talks))
                 self.assertEqual(api(0, path)["status"], "finished")
                 history = api(0, path + "/consultations")["consultations"]
                 self.assertTrue(any(e["type"] == "owner_note" for e in history))

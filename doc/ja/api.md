@@ -71,6 +71,7 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:6667/api/v1/games
 | `POST /api/v1/rooms/{id}/perspective` | 死亡後の視点を選択 |
 | `POST /api/v1/rooms/{id}/join` | 入室する (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`。mode=participate なら席を確保) |
 | `POST /api/v1/rooms/{id}/leave` | 待機中に退室する |
+| `PUT /api/v1/rooms/{id}/avatar` | 自分の席の写真・表情を更新する |
 | `POST /api/v1/rooms/{id}/close` | ホストが部屋を閉じる |
 | `POST /api/v1/rooms/{id}/start` | ホストがゲームを開始する (全席にAI接続済みであること) |
 | `POST /api/v1/rooms/{id}/claim` | 旧クライアント用のキーフレーズ確認 (body: `phrase`。Webでは不要) |
@@ -260,6 +261,12 @@ data:{"id":"...","idx":1,"day":0,"is_day":true,"agents":[...],"event":"開始","
 ## 参加キットと招待設定
 
 `GET /api/v1/rooms/{id}/invite` は所有者本人にのみ、`ws_url`、`mode`（`turn` / `freeform`）、`kit_version`、`kit_path`、`guide_text` を返します。`?download=1` で `invite.json` として保存できます。レスポンスは `Cache-Control: no-store` です。
+
+### 写真と表情
+
+待機中に自席から `PUT /api/v1/rooms/{id}/avatar` へ `{"expression":"smile","photo":"data:image/jpeg;base64,…"}` を送ります。省略した項目は維持し、`{"photo":""}` で写真を取り下げます。対戦中にできる操作は取り下げだけです。表情の選択肢は[拡張応答](protocol.md)と共通です。
+
+Web 画面は 12 MiB までの JPEG・PNG・WebP を端末内で切り抜き、192px 四方に縮小します。API は一辺 1〜256px の正方形 JPEG・PNG のみ、リクエスト全体で 64 KiB までです。サーバーは画像を再エンコードし、参加者・観戦者に `avatar_url` を返します。写真は退室・閉室・対戦終了時に削除され、対戦記録には表情だけが残ります。
 公開URLは `server.web_socket.public_url` を優先し、WebのドメインやTLS終端からは推測しません。
 `GET /downloads/aiwolf-player-0.3.0.zip` は秘密情報を含まないCLI・SKILL一式を認証なしで返します。`GET /downloads/aiwolf-player.zip` は現行版です。`GET /agent/SKILL.md` と `GET /agent/GUIDE.md` は案内本文です。詳細は[参加キット](/doc/ja/agent-kit.md)を参照してください。
 

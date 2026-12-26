@@ -1,3 +1,4 @@
+import { closeAvatar } from './avatar.js?v=__ASSET_VERSION__';
 import { rentalCaps, $, app, viewBadge, connBadge, headerRoom, state, rentalNameLimit, rentalNameLength, validateRentalName, bindRentalNameCounter, api, updateViewBadge, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { createFeed, CONNECTION_LABEL } from './feed.js?v=__ASSET_VERSION__';
 import { renderHome, stopHome } from './cover.js?v=__ASSET_VERSION__';
@@ -14,6 +15,7 @@ function route() {
   stopLobby();
   window.scrollTo(0,0);
   clearMuse();
+  closeAvatar();
   state.room = null;
   state.catchingUp = false;
   state.composingField = null;
@@ -61,6 +63,7 @@ async function renderRoom(roomId, revision = state.revision) {
 function renderJoin(data) {
   stopLobby();
   clearMuse();
+  closeAvatar();
   state.pendingAdvice = state.composingField = null;
   const rentalOK = rentalCaps.available && (rentalCaps.supported_counts || []).includes(data.agent_count) && (rentalCaps.supported_modes || []).includes(data.mode || 'turn');
   app.innerHTML = `
@@ -187,7 +190,7 @@ function renderClosed(data) {
 }
 
 function renderRoomView(data, hasNewEvents = false, previousRoom = null) {
-  if (data.status !== 'waiting') stopLobby();
+  if (data.status !== 'waiting') { stopLobby(); closeAvatar(); }
   // 閉室は試合前なので、結果カードやリプレイの選択を出さない。
   if (data.status === 'closed') return renderClosed(data);
   if (!['waiting','starting'].includes(data.status)) return renderMatch(data, hasNewEvents, previousRoom);
@@ -207,6 +210,7 @@ function showRoomGone() {
   stopUpdates();
   stopLobby();
   clearMuse();
+  closeAvatar();
   destroyMatch();
   state.room = null;
   state.composingField = null;

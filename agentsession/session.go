@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/gorilla/websocket"
 )
 
@@ -28,10 +29,11 @@ type packet struct {
 }
 
 type Action struct {
-	ID     string `json:"request_id"`
-	Text   string `json:"text,omitempty"`
-	Target string `json:"target,omitempty"`
-	Note   string `json:"note,omitempty"`
+	ID         string `json:"request_id"`
+	Text       string `json:"text,omitempty"`
+	Target     string `json:"target,omitempty"`
+	Note       string `json:"note,omitempty"`
+	Expression string `json:"expression,omitempty"`
 }
 
 type request struct {
@@ -260,7 +262,7 @@ func (m *Manager) Act(token string, a Action) (map[string]any, error) {
 	if r == nil || r.id != a.ID || !time.Now().Before(r.deadline) {
 		return nil, ErrConflict
 	}
-	if utf8.RuneCountInString(a.Note) > 1000 {
+	if utf8.RuneCountInString(a.Note) > 1000 || a.Expression != "" && (r.kind != "TALK" || !model.ValidExpression(a.Expression)) {
 		return nil, ErrInput
 	}
 	value := a.Target
@@ -274,7 +276,7 @@ func (m *Manager) Act(token string, a Action) (map[string]any, error) {
 	}
 	s.pending = nil
 	s.conn.SetWriteDeadline(r.deadline)
-	if err := s.conn.WriteJSON(map[string]string{"response": value, "note": a.Note}); err != nil {
+	if err := s.conn.WriteJSON(map[string]string{"response": value, "note": a.Note, "expression": a.Expression}); err != nil {
 		s.conn.Close()
 		return nil, ErrConnect
 	}

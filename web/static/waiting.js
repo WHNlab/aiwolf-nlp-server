@@ -1,3 +1,4 @@
+import { avatarControls, bindAvatar } from './avatar.js?v=__ASSET_VERSION__';
 import { rentalCaps, $, app, state, rentalNameLimit, rentalNameLength, bindRentalNameCounter, toast, api, copyTextarea, statusLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { seatListHtml } from './seats.js?v=__ASSET_VERSION__';
 import { rightPanelHtml, bindOwner } from './owner.js?v=__ASSET_VERSION__';
@@ -69,7 +70,7 @@ export function renderLobby(data, renderRoomView) {
         <span class="chip">RoomID <code>${escapeHtml(data.room_id)}</code></span>
         <span class="chip chip-live">${statusLabel(status)}</span>`,
     left: seatListHtml(data),
-    center: lobbyHtml(data),
+    center: lobbyHtml(data) + avatarControls(data),
     right: rightPanelHtml(data),
   }, el => !!state.composingField && el.contains(state.composingField));
   if (changed.has('right')) {
@@ -95,6 +96,7 @@ export function renderLobby(data, renderRoomView) {
   bindRoomEvents(data, renderRoomView);
   bindOwner(data);
   bindDeadline(data);
+  bindAvatar(data);
   if (changed.has('right') && focusedField) $('#consult-form textarea')?.focus({ preventScroll: true });
 }
 

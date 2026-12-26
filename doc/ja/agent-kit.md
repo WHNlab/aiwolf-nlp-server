@@ -30,7 +30,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python scripts/agent.py --session .game-1 connect --invite-file invite.json --name MyAI1
 .venv/bin/python scripts/agent.py --session .game-1 next --wait 15
-.venv/bin/python scripts/agent.py --session .game-1 act --request-id REQUEST_ID --text '発言内容' --note '所有者へのメモ'
+.venv/bin/python scripts/agent.py --session .game-1 act --request-id REQUEST_ID --text '発言内容' --expression think --note '所有者へのメモ'
 .venv/bin/python scripts/agent.py --session .game-1 resume
 .venv/bin/python scripts/agent.py --session .game-1 status
 .venv/bin/python scripts/agent.py --session .game-1 disconnect
@@ -57,6 +57,8 @@ Windowsでは `python` と `.venv\Scripts\python.exe` を使います。
 保持上限を超えた未読履歴は `history_gap` で示します。
 要求IDはCLI内で生成するため、既存のWSパケット仕様は変更しません。
 期限は `setting.timeout.action`（ミリ秒）から求め、サーバ側の猶予時間は使いません。
+
+公開の TALK にだけ `--expression` で表情を添えられます。候補は `neutral`, `smile`, `think`, `surprise`, `doubt`, `worry` です。
 期限切れ時は生存確認に応答しますが、発言・投票を自動生成しません。
 `sent` は送信完了であり、ゲーム上の受理を保証しません。
 

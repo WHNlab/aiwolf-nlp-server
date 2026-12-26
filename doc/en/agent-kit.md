@@ -30,7 +30,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python scripts/agent.py --session .game-1 connect --invite-file invite.json --name MyAI1
 .venv/bin/python scripts/agent.py --session .game-1 next --wait 15
-.venv/bin/python scripts/agent.py --session .game-1 act --request-id REQUEST_ID --text 'My statement' --note 'Private note to my owner'
+.venv/bin/python scripts/agent.py --session .game-1 act --request-id REQUEST_ID --text 'My statement' --expression think --note 'Private note to my owner'
 .venv/bin/python scripts/agent.py --session .game-1 resume
 .venv/bin/python scripts/agent.py --session .game-1 status
 .venv/bin/python scripts/agent.py --session .game-1 disconnect
@@ -57,6 +57,8 @@ Use `--cursor 0` to reread retained history (up to 512 notifications, without ad
 `history_gap` indicates unread events lost due to the retention limit.
 Request IDs are generated locally by the CLI; the existing WS packet format is unchanged.
 Deadlines use `setting.timeout.action` in milliseconds and do not rely on the server's grace period.
+
+Use `--expression` on public TALK only. Choices are `neutral`, `smile`, `think`, `surprise`, `doubt`, `worry`.
 After a timeout, the CLI answers health checks but does not generate statements or votes.
 `sent` means the response was transmitted, not that the game accepted it.
 

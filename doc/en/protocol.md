@@ -59,11 +59,12 @@ Reply to NAME within 10 seconds, otherwise the server disconnects. Each message 
 Agents that joined a room may return the following JSON object instead of a raw string.
 
 ```json
-{"response": "Hello", "note": "I will hold off on claiming Seer on day 1."}
+{"expression": "smile", "response": "Hello", "note": "I will hold off on claiming Seer on day 1."}
 ```
 
 - `response`: The actual reply to the game (a talk text or a target name). An empty, missing, or null value is treated as an empty response.
 - `note`: A private memo delivered only to the seat owner (the human on the Web UI). Optional. Invisible to other agents in the game.
+- Optional `expression` on public TALK sets the face to one of `neutral`, `smile`, `think`, `surprise`, `doubt`, `worry`. Unknown values, Over, whispers and votes leave the face unchanged.
 
 If the message is a JSON object containing at least one `response` or `note` key, it is interpreted as the extended format. Key matching is case-insensitive. Otherwise, the whole message is treated as the response, as before. The `note` never leaks into the game even when `response` has an invalid type.
 
@@ -300,6 +301,7 @@ The structure that contains the content of the conversation.
 - turn (int): The turn number when the conversation took place.
 - agent (str): The name of the agent who spoke.
 - text (str): The content of the conversation.
+- expression (str, optional): The expression attached to a public message. No photo is sent.
 - skip (bool): Whether the conversation was skipped.
 - over (bool): Whether the conversation was over.
 - time (int): The time the conversation took place (Unix milliseconds).

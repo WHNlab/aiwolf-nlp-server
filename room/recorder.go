@@ -121,11 +121,18 @@ func (g *gameRecorder) OnResult(id string, day int, villagers int, werewolves in
 
 func (g *gameRecorder) OnTalk(id string, day int, request model.Request, talk model.TalkView, voiceID *int, state model.GameState) {
 	e := &Event{Type: "talk", Day: day, Text: talk.Text, FromIdx: intPtr(talk.Agent.Idx)}
+	g.room.mu.Lock()
+	defer g.room.mu.Unlock()
 	if request == model.R_WHISPER {
 		e.Type = "whisper"
 		e.RoleOnly = "WEREWOLF"
+	} else if seat := g.room.seatByIdx(talk.Agent.Idx); seat != nil {
+		if model.ValidExpression(talk.Expression) {
+			seat.Expression = talk.Expression
+		}
+		e.Expression = seat.Expression
 	}
-	g.append(e)
+	g.appendLocked(e)
 }
 
 func (g *gameRecorder) OnVote(id string, day int, agent model.AgentView, target model.AgentView, state model.GameState) {

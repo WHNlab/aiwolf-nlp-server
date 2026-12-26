@@ -195,6 +195,7 @@ func TestAgentGame(t *testing.T) {
 							info := out["info"].(object)
 							require.Positive(t, info["remain_count"])
 							if i == 0 {
+								a["expression"] = "think"
 								a["text"] = "発言します"
 								spoken++
 							} else {
@@ -214,6 +215,15 @@ func TestAgentGame(t *testing.T) {
 			rm.Wait()
 			if tc.config == "freeform_5" {
 				require.GreaterOrEqual(t, spoken, cfg.Game.Talk.MaxCount.PerAgent)
+				events, _ := rm.History(r, nil, 0)
+				count := 0
+				for _, e := range events {
+					if e.Type == "talk" && e.Text == "発言します" {
+						require.Equal(t, "think", e.Expression)
+						count++
+					}
+				}
+				require.Equal(t, spoken, count)
 			}
 		})
 	}

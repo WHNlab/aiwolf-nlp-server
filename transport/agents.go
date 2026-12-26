@@ -218,6 +218,6 @@ func (a agentAPI) mcpHandler(public bool) http.Handler {
 		return a.Wait(ctx, in.Session, in.After, wait)
 	})
 	tool(server, "get_state", "自席の現在状態と結果履歴を取得。", true, func(ctx context.Context, in sessionInput) (map[string]any, error) { return a.State(ctx, in.Session) })
-	tool(server, "act", "pendingのrequest_idと、発言はtext、対象指定はtargetsからtargetを送り、任意で所有者宛のnoteを添える。", false, func(ctx context.Context, in actInput) (map[string]any, error) { return a.Act(in.Session, in.Action) })
+	tool(server, "act", "pendingのrequest_idと、発言はtext、対象指定はtargetsからtargetを送り、任意で所有者宛のnoteを添える。TALKではexpressionにneutral, smile, think, surprise, doubt, worryのいずれかを指定可能。", false, func(ctx context.Context, in actInput) (map[string]any, error) { return a.Act(in.Session, in.Action) })
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: public, PropagateRequestCancellation: true})
 }

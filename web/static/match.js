@@ -1,3 +1,4 @@
+import { avatarHtml } from './avatar.js?v=__ASSET_VERSION__';
 import { notice, resultHtml } from './effects.js?v=__ASSET_VERSION__';
 import { updateViewBadge, viewBadge, $, app, state, toast, roleLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { stageHtml } from './tabletop.js?v=__ASSET_VERSION__';
@@ -11,7 +12,7 @@ function eventHtml(e) {
   const who = seatNameOf(e.from_idx);
   const to = seatNameOf(e.to_idx);
   switch (e.type) {
-    case 'talk': return `<div class="talk-entry"><div class="avatar">${escapeHtml(initialOf(who))}</div>
+    case 'talk': return `<div class="talk-entry">${avatarHtml(matchUI.viewRoom.seats.find(s=>s.agent_idx===e.from_idx),e.expression || 'neutral')}
       <div class="body"><div class="talk-meta"><span class="talk-name">${escapeHtml(who)}</span></div>
       <div class="talk-text">${escapeHtml(displayTalkText(e.text))}</div>${speechButtons(e)}</div></div>`;
     case 'whisper': return `<div class="talk-entry event-whisper"><div class="avatar">🐺</div>
@@ -45,7 +46,7 @@ function seatNameOf(idx) {
   return s ? (s.game_name || s.team_name || s.user_name || `Agent${idx}`) : `Agent${idx}`;
 }
 
-function initialOf(name) { return (name || '?').slice(0, 2); }
+
 
 export let matchUI = null;
 export function destroyMatch() {
@@ -326,12 +327,13 @@ function renderCurrentSpeech() {
   const pinned = events.find(e => e.seq === ui.pin);
   const latest = pinned || events.findLast(e => e.type === ui.channel);
   const count = pinned ? newerCount(events,pinned) : 0;
-  const key = JSON.stringify([latest, ui.channel, hasWhisper, ui.pin, count, ui.mode, ui.viewRoom.viewer.can_consult]);
+  const speaker = latest && ui.viewRoom.seats.find(s => s.agent_idx === latest.from_idx);
+  const key = JSON.stringify([latest, speaker?.avatar_url, ui.channel, hasWhisper, ui.pin, count, ui.mode, ui.viewRoom.viewer.can_consult]);
   if (key === ui.speechKey) return;
   const isNew = ui.speechKey !== '';
   ui.speechKey = key;
   const focus = document.activeElement?.dataset.action;
-  $('#current-speech').innerHTML = `<section class="paper current-speech ${ui.channel === 'whisper' ? 'event-whisper' : ''}" aria-label="最新の発言"><div class="speech-heading"><span class="speech-number">${latest ? String(latest.from_idx).padStart(2, '0') : '…'}</span><div><span class="speech-eyebrow">${pinned ? '固定中 · 卓と試合は進行します' : ui.channel === 'whisper' ? '🐺 人狼の囁き' : 'LATEST TALK · 最新の公開発言'}</span><h2>${latest ? escapeHtml(seatNameOf(latest.from_idx)) : '最初の発言を待っています'}</h2></div></div><p class="speech-text">${escapeHtml(latest ? displayTalkText(latest.text) : 'AIたちの会話が始まると、ここに届きます。')}</p><div class="speech-actions"><span class="field-hint">${latest ? `${latest.day}日目` : '発言・投票はAIが行います'}</span><div class="steps">${pinned ? `<button class="btn btn--primary" data-action="latest">最新へ ${count} 件</button>` : latest ? speechButtons(latest) : ''}${hasWhisper ? `<button class="btn btn--small" data-action="channel">${ui.channel === 'talk' ? '人狼の囁きへ' : '公開会話へ'}</button> ` : ''}${latest ? `<button class="btn btn--small" data-action="full-speech" data-seq="${Number(latest.seq)}">全文を読む ↗</button>` : ''}</div></div></section>`;
+  $('#current-speech').innerHTML = `<section class="paper current-speech ${ui.channel === 'whisper' ? 'event-whisper' : ''}" aria-label="最新の発言"><div class="speech-heading">${speaker ? avatarHtml(speaker, latest.expression || 'neutral') : ''}<span class="speech-number">${latest ? String(latest.from_idx).padStart(2, '0') : '…'}</span><div><span class="speech-eyebrow">${pinned ? '固定中 · 卓と試合は進行します' : ui.channel === 'whisper' ? '🐺 人狼の囁き' : 'LATEST TALK · 最新の公開発言'}</span><h2>${latest ? escapeHtml(seatNameOf(latest.from_idx)) : '最初の発言を待っています'}</h2></div></div><p class="speech-text">${escapeHtml(latest ? displayTalkText(latest.text) : 'AIたちの会話が始まると、ここに届きます。')}</p><div class="speech-actions"><span class="field-hint">${latest ? `${latest.day}日目` : '発言・投票はAIが行います'}</span><div class="steps">${pinned ? `<button class="btn btn--primary" data-action="latest">最新へ ${count} 件</button>` : latest ? speechButtons(latest) : ''}${hasWhisper ? `<button class="btn btn--small" data-action="channel">${ui.channel === 'talk' ? '人狼の囁きへ' : '公開会話へ'}</button> ` : ''}${latest ? `<button class="btn btn--small" data-action="full-speech" data-seq="${Number(latest.seq)}">全文を読む ↗</button>` : ''}</div></div></section>`;
   if (focus) [...$('#current-speech').querySelectorAll('[data-action]')].find(el => el.dataset.action === focus)?.focus({ preventScroll: true });
   $('#current-speech .current-speech')?.classList.toggle('is-new', isNew);
 }
@@ -339,7 +341,7 @@ function renderCurrentSpeech() {
 function updateOwnerPanel(data) {
   const ui = matchUI;
   const ownerRental = data.seats.find(s => s.is_mine && s.source === 'rental');
-  const key = JSON.stringify([data.viewer, data.private_agent, data.status, data.seats.find(s => s.is_mine)?.connected, ownerRental?.rental_state, ownerRental?.rental_error, ownerRental?.rental_name, ownerRental?.rental_skill]);
+  const key = JSON.stringify([data.viewer, data.private_agent, data.status, data.seats.find(s => s.is_mine)?.avatar_url, data.seats.find(s => s.is_mine)?.expression, data.seats.find(s => s.is_mine)?.connected, ownerRental?.rental_state, ownerRental?.rental_error, ownerRental?.rental_name, ownerRental?.rental_skill]);
   if (key !== ui.ownerKey && !(state.composingField && $('#owner-panel').contains(state.composingField))) {
     const panel = $('#owner-panel');
     const values = Object.fromEntries([...panel.querySelectorAll('input[name], textarea[name]')].map(field => [field.name, field.value]));
@@ -456,7 +458,7 @@ function handleMatchClick(e) {
 function renderSeatDetail(id) {
   const seat = (matchUI?.viewRoom?.seats || state.room.seats).find(s => s.seat_id === id);
   if (!seat) return;
-  $('.sheet-body', matchUI.sheet).innerHTML = `<div class="paper panel"><span class="speech-number">${String(seat.agent_idx).padStart(2, '0')}</span><h3>${escapeHtml(seatNameOf(seat.agent_idx))}</h3><p>${seat.is_mine ? 'あなたのAI · ' : ''}${seat.alive ? '生存' : '死亡'}</p><p>参加者：${escapeHtml(seat.user_name || '—')}</p><p>チーム：${escapeHtml(seat.team_name || '—')}</p><span class="own-role">${escapeHtml(roleLabel(seat.role))}</span></div>`;
+  $('.sheet-body', matchUI.sheet).innerHTML = `<div class="paper panel seat-detail">${avatarHtml(seat)}<span class="speech-number">${String(seat.agent_idx).padStart(2, '0')}</span><h3>${escapeHtml(seatNameOf(seat.agent_idx))}</h3><p>${seat.is_mine ? 'あなたのAI · ' : ''}${seat.alive ? '生存' : '死亡'}</p><p>参加者：${escapeHtml(seat.user_name || '—')}</p><p>チーム：${escapeHtml(seat.team_name || '—')}</p><span class="own-role">${escapeHtml(roleLabel(seat.role))}</span></div>`;
 }
 
 function renderRoomMenu() {

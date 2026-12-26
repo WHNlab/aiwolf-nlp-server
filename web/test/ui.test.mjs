@@ -162,3 +162,25 @@ test('Muse用の案内は全APIの絶対URLを示し、試合中に復帰でき�
   data.seats[0].source = 'rental';
   assert.equal(museHtml(data),'');
 });
+
+test('顔は6つの表情とルーム内の画像だけを表示し、外部URLや任意の属性は受け付けない', async () => {
+  const { avatarHtml, expressions, avatarControls } = await import('../static/avatar.js');
+  const images = Object.keys(expressions).map(expression=>avatarHtml({expression}));
+  assert.equal(new Set(images).size,6);
+  const seat = {is_mine:true,avatar_url:'/api/v1/rooms/ABCDE/avatars/s123/0123abc',expression:'think'};
+  assert.match(avatarHtml(seat),/<img src="\/api\/v1\/rooms/);
+  assert.match(avatarHtml(seat),/考え中/);
+  assert.match(avatarControls({status:'running',seats:[seat]}),/写真を取り下げる/);
+  assert.equal(avatarControls({status:'waiting',seats:[{}]}),'');
+  for (const avatar_url of ['https://invalid.example','data:image/svg+xml;base64,AA','/api/v1/rooms/A/avatars/b/aa" onerror="do()']) {
+    assert.doesNotMatch(avatarHtml({avatar_url,expression:'__proto__'}),/img src|onerror|__proto__/);
+  }
+});
+
+test('リプレイは最終表情を先に見せず、公開発言に合わせてその時点の表情を復元する', () => {
+  const timeline = [{type:'game_start'},{type:'talk',from_idx:1,expression:'smile'},{type:'whisper',from_idx:1,expression:'doubt'},{type:'game_end'}];
+  const source = {...room,seats:[{...room.seats[0],expression:'surprise'}]};
+  assert.equal(replayFrame(source,timeline,1,false).room.seats[0].expression,'');
+  assert.equal(replayFrame(source,timeline,3,false).room.seats[0].expression,'smile');
+  assert.equal(source.seats[0].expression,'surprise');
+});

@@ -1,3 +1,4 @@
+import { avatarControls, bindAvatar } from './avatar.js?v=__ASSET_VERSION__';
 import { $, state, rentalNameLength, toast, api, roleLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { resultLabel } from './lobby.js?v=__ASSET_VERSION__';
 import { museHtml, bindMuse } from './muse.js?v=__ASSET_VERSION__';
@@ -42,7 +43,7 @@ export function rightPanelHtml(data) {
   if (data.status === 'waiting' || data.status === 'starting') {
     html += `<div class="paper panel public-link"><h3>🔗 友達に渡すURL</h3><p>${data.is_public ? '公開ルームの招待リンクです。' : '非公開ルームです。招待する人だけに共有してください。'}</p><button class="btn" id="btn-share">招待URLをコピー</button></div>` + inviteHtml(data);
   }
-  if (data.status === 'running' && !data.replaying) html += museHtml(data);
+  if (data.status === 'running' && !data.replaying) html += avatarControls(data) + museHtml(data);
   return html || `<div class="paper panel"><span class="owner-eyebrow">SPECTATOR</span><h3>${data.viewer.view_mode === 'omniscient' ? '神視点で観戦中' : '公開視点で観戦中'}</h3><p class="field-hint">席を選ぶと参加者の詳細、履歴からこれまでの会話を確認できます。</p></div>`;
 }
 
@@ -90,6 +91,7 @@ function inviteHtml(data) {
 
 export function bindOwner(data) {
   bindMuse(data);
+  if (data.status === 'running') bindAvatar(data);
   const cf = $('#consult-form');
   if (cf && state.pendingAdvice) {
     $('button', cf).disabled = true;

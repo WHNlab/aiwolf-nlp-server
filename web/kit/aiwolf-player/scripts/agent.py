@@ -19,6 +19,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = "0.3.0"
+EXPRESSIONS = ("neutral", "smile", "think", "surprise", "doubt", "worry")
 ACTIONS = {"TALK", "WHISPER", "VOTE", "DIVINE", "GUARD", "ATTACK"}
 TERMINAL = {"finished", "disconnected", "error"}
 DEFAULT_WAIT_SECONDS = 15
@@ -111,7 +112,7 @@ class Bridge:
             self.cv.wait_for(lambda: self.seq > cursor or (self.pending is not None and time.monotonic() < self.deadline) or self.status in TERMINAL, timeout=wait)
             return self.snapshot(cursor)
 
-    def act(self, request_id, text, note):
+    def act(self, request_id, text, note, expression=""):
         with self.cv:
             if not self.pending or self.pending["request_id"] != request_id:
                 raise ValueError("要求IDが無効か、既に送信済みです")
@@ -122,6 +123,8 @@ class Bridge:
             if not isinstance(note, str) or len(note) > 1000:
                 raise ValueError("個別メモは1000文字以内で指定してください")
             req = self.pending["action"]
+            if expression and (req != "TALK" or expression not in EXPRESSIONS):
+                raise ValueError("表情は公開発言（TALK）でのみ指定できます")
             if req not in {"TALK", "WHISPER"}:
                 targets = self.info.get("status_map", {})
                 no_attack = req == "ATTACK" and self.setting.get("attack_vote", {}).get("allow_no_target") and text == "None"
@@ -131,7 +134,10 @@ class Bridge:
             self.pending = None
             self.status = "waiting"
             try:
-                self.ws.send(json.dumps({"response": text, "note": note}, ensure_ascii=False))
+                payload = {"response": text, "note": note}
+                if expression:
+                    payload["expression"] = expression
+                self.ws.send(json.dumps(payload, ensure_ascii=False))
             except Exception:
                 self.status = "error"
                 self.error = "応答の送信に失敗しました。自動再送はしません"
@@ -184,7 +190,7 @@ def daemon(session, name):
                     with bridge.cv:
                         out = bridge.snapshot(bridge.seq)
                 elif self.path == "/act":
-                    out = bridge.act(body.get("request_id"), body.get("text"), body.get("note", ""))
+                    out = bridge.act(body.get("request_id"), body.get("text"), body.get("note", ""), body.get("expression", ""))
                 elif self.path == "/disconnect":
                     stopping.set()
                     if bridge.ws:
@@ -284,6 +290,7 @@ def main():
     p.add_argument("--request-id", required=True)
     p.add_argument("--text", required=True)
     p.add_argument("--note", default="")
+    p.add_argument("--expression", choices=EXPRESSIONS, default="")
     sub.add_parser("status")
     sub.add_parser("disconnect")
     p = sub.add_parser("_serve", help=argparse.SUPPRESS)
@@ -330,7 +337,7 @@ def main():
                 cursor = args.cursor if args.command == "next" and args.cursor is not None else (read(cursor_file) if cursor_file.exists() else 0)
                 body = {"cursor": cursor, "wait": args.wait if args.command == "next" else 0}
             elif args.command == "act":
-                body = {"request_id": args.request_id, "text": args.text, "note": args.note}
+                body = {"request_id": args.request_id, "text": args.text, "note": args.note, "expression": args.expression}
             out = control(session, "next" if args.command == "resume" else args.command, body)
             if args.command == "resume" or (args.command == "next" and args.cursor is None):
                 save(session / "cursor.json", out["cursor"])

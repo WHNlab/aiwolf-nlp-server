@@ -106,6 +106,8 @@ func (m *Manager) releaseGameLocked(r *Room) {
 // releaseSeatsLocked は招待トークンと接続を破棄する。r.mu 保持中に呼ぶ。
 func (m *Manager) releaseSeatsLocked(r *Room) {
 	for _, seat := range r.Seats {
+		// 本人の写真は対戦中だけ公開し、永続化したリプレイにも含めない。
+		seat.photo, seat.photoID = nil, ""
 		if old, ok := m.seatConns.LoadAndDelete(seat); ok {
 			old.(*model.Connection).Conn.Close()
 		}

@@ -84,6 +84,8 @@ func (s *Server) buildWebRouter() *gin.Engine {
 	rooms.POST("/:id/claim", s.checkOrigin(), requireJSON(), s.handleClaimSeat)
 	rooms.PUT("/:id/rental", s.checkOrigin(), requireJSON(), s.handleUpdateRental)
 	rooms.PUT("/:id/rentals/:seat_id", s.checkOrigin(), requireJSON(), s.handleUpdateRental)
+	rooms.PUT("/:id/avatar", s.checkOrigin(), requireJSON(), newIPRateLimiter(90, time.Minute).middleware("画像の更新が多すぎます。しばらくお待ちください"), s.handleAvatar)
+	rooms.GET("/:id/avatars/:seat_id/:photo_id", s.serveAvatar)
 	rooms.POST("/:id/consultations", s.checkOrigin(), requireJSON(), s.handleSendAdvice)
 	rooms.GET("/:id/consultations", s.handleListConsultations)
 	s.registerAgents(router, rooms)
