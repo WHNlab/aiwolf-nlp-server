@@ -26,6 +26,12 @@ export function carryPosition(prevTimeline, pos, timeline) {
   return timeline.filter(e => e.seq <= lastSeq).length;
 }
 
+// 試合途中から開いた場合は、席の生死や日付と揃うよう末尾から始める。終了試合は最初から再生する。
+export function resumePosition(prevTimeline, pos, timeline, status) {
+  if (!prevTimeline?.length && !REPLAYABLE_STATUS.includes(status)) return timeline.length;
+  return carryPosition(prevTimeline, pos, timeline);
+}
+
 // 画面を開いたまま試合が終わったか。この場合は結果を即表示し、再生は手動にする。
 export function endedWhileWatching(prevStatus, status) {
   return !REPLAYABLE_STATUS.includes(prevStatus) && REPLAYABLE_STATUS.includes(status);

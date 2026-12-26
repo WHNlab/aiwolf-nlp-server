@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const source = await readFile(new URL('../static/replay.js', import.meta.url), 'utf8');
-const { isHiddenControlEvent, visibleTimeline, phaseAfterEvent, phaseAt, projectRoom, bannerText, replayDelayFor, carryPosition, endedWhileWatching } =
+const { isHiddenControlEvent, visibleTimeline, phaseAfterEvent, phaseAt, projectRoom, bannerText, replayDelayFor, carryPosition, resumePosition, endedWhileWatching } =
   await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 
 const seats = Array.from({ length: 5 }, (_, i) => ({ seat_id: `s${i + 1}`, agent_idx: i + 1, game_name: `AI${i + 1}`, alive: true, role: 'WEREWOLF', is_mine: false }));
@@ -97,4 +97,17 @@ test('観戦中の終了だけ末尾へ進め、終了試合を開いた場合�
   assert.equal(endedWhileWatching('running', 'aborted'), true);
   assert.equal(endedWhileWatching('finished', 'finished'), false);
   assert.equal(endedWhileWatching('running', 'running'), false);
+});
+
+test('試合中の初回表示は末尾から、終了試合は最初から始める', () => {
+  const next = visibleTimeline(timeline);
+  assert.equal(resumePosition(undefined, 0, next, 'running'), next.length);
+  assert.equal(resumePosition([], 0, next, 'running'), next.length);
+  assert.equal(resumePosition(undefined, 0, next, 'finished'), 0);
+});
+
+test('前日の投票や神視点の囁きが前に挿入されても巻き戻らない', () => {
+  const before = visibleTimeline(timeline.filter(e => ![3, 5].includes(e.seq)));
+  const next = visibleTimeline(timeline);
+  assert.equal(resumePosition(before, before.length, next, 'running'), next.length);
 });

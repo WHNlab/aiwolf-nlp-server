@@ -108,6 +108,7 @@ CSV 書式やブロードキャストパケットの組み立てといった整�
 | `observer/livestate.LiveState` | REST API と SSE のための現在状態 | 常に有効 |
 
 出力を追加する場合は `observer.GameObserver` を実装し、`newObserver` に登録します。\
+`OnFreeformTalk` はグループチャット方式で `OnTalk` に加えて呼ばれる追加通知です。発言の記録は `OnTalk` で行ってください。
 `observer.NoopObserver` を埋め込めば、必要なイベントだけを実装できます。
 
 ## 不変性のための型
@@ -137,7 +138,13 @@ observer や REST API へ渡す値は、内部状態へ到達できない読み�
 ## Docker
 
 `Dockerfile` は CGO 無効の静的バイナリを distroless イメージに配置します。\
-`config/*.yml` を同梱しているため、単体でも起動できます。
+`config/*.yml` を同梱しているため、単体でも起動できます。\
+イメージは `HOST` / `WEB_HOST` を `0.0.0.0`、`AIWOLF_DATA_DIR` を `/data`、`AIWOLF_REPLAY_DIR` を `/data/room-replays` に設定しています。記録を残すには `/data` にボリュームを割り当ててください。
+
+```bash
+docker build -t aiwolf-nlp-server .
+docker run --rm -p 8080:8080 -p 8081:8081 -v aiwolf-data:/data aiwolf-nlp-server
+```
 
 ```bash
 docker compose up --build

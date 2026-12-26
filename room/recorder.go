@@ -125,22 +125,13 @@ func (g *gameRecorder) OnTalk(id string, day int, request model.Request, talk mo
 	g.append(e)
 }
 
-func (g *gameRecorder) OnFreeformTalk(id string, agent model.AgentView, request model.Request, talk model.TalkView) {
-	e := &Event{Type: "talk", Day: talk.Day, Text: talk.Text, FromIdx: intPtr(agent.Idx)}
-	if request == model.R_WHISPER {
-		e.Type = "whisper"
-		e.RoleOnly = "WEREWOLF"
-	}
-	g.append(e)
-}
-
 func (g *gameRecorder) OnVote(id string, day int, agent model.AgentView, target model.AgentView, state model.GameState) {
 	e := &Event{Type: "vote", Day: day, FromIdx: intPtr(agent.Idx), ToIdx: intPtr(target.Idx)}
 	// vote_visibility=true のとき翌日以降に公開。false のとき終了まで非公開。
 	if g.room.Config.Game.VoteVisibility {
 		e.RevealNext = true
 	} else {
-		e.OnlyIdx = allIdx(g.room)
+		e.HiddenUntilEnd = true
 	}
 	g.append(e)
 }
@@ -156,7 +147,7 @@ func (g *gameRecorder) OnExecute(id string, day int, executed *model.AgentView, 
 		e.ToIdx = intPtr(executed.Idx)
 		e.Text = "追放されました"
 		g.append(e)
-		// 霊媒結果は霊媒師本人への通知情報。生存中はその席のみ、神視点・終了後は全員に見える。
+		// 霊媒結果は霊媒師本人への通知情報。霊媒師がいない村では空配列となり、神視点・終了後にしか見えない。
 		g.append(&Event{Type: "medium_result", Day: day, ToIdx: intPtr(executed.Idx), Result: roleSpecies(executed.Role), OnlyIdx: g.idxOfRole("MEDIUM")})
 		return
 	}
@@ -185,6 +176,7 @@ func (g *gameRecorder) OnAttack(id string, day int, attacked *model.AgentView, g
 	}
 	if guarded {
 		e.Text = "襲撃は防がれました"
+		e.TargetSecret = true
 	}
 	g.append(e)
 }
@@ -207,16 +199,6 @@ func (g *gameRecorder) OnPhase(id string, request model.Request) {
 }
 
 func intPtr(v int) *int { return &v }
-
-func allIdx(r *Room) []int {
-	out := []int{}
-	for _, s := range r.Seats {
-		if s.AgentIdx > 0 {
-			out = append(out, s.AgentIdx)
-		}
-	}
-	return out
-}
 
 func (g *gameRecorder) idxOfRole(role string) []int {
 	out := []int{}

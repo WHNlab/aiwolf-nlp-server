@@ -65,7 +65,7 @@ For the same reason, `/realtime` and `/tts` are not published either.
 - `agent_count`: The number of agents per game.
   For a 5-player game, set it to `5`, for a 9-player game, set it to `9`, and for a 13-player game, set it to `13`.
 - `max_day`: The maximum number of days in the game. If there is no limit, set it to `-1`.
-- `vote_visibility`: Whether to reveal the results of votes.
+- `vote_visibility`: Whether to reveal the results of votes. When `false`, Web rooms show vote targets to nobody until the game ends.
 
 ### talk (Talk Phase Settings)
 

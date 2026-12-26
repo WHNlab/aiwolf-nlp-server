@@ -17,6 +17,7 @@ type GameObserver interface {
 	OnResult(id string, day int, villagers int, werewolves int, winSide model.Team)
 
 	OnTalk(id string, day int, request model.Request, talk model.TalkView, voiceID *int, state model.GameState)
+	// グループチャット方式でのみ OnTalk に加えて呼ばれる追加通知。発言の記録は OnTalk で行う（両方で記録すると重複する）。
 	OnFreeformTalk(id string, agent model.AgentView, request model.Request, talk model.TalkView)
 	OnPhase(id string, request model.Request)
 	OnPublicPhase(id string, phase model.PublicPhase, day int)
