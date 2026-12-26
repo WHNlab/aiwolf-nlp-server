@@ -184,3 +184,16 @@ test('リプレイは最終表情を先に見せず、公開発言に合わせ�
   assert.equal(replayFrame(source,timeline,3,false).room.seats[0].expression,'smile');
   assert.equal(source.seats[0].expression,'surprise');
 });
+
+import { statsGuide, statsLabel } from '../static/profile.js';
+
+test('勝率は0試合と全敗を区別し、Museに渡す案内ではキーをURLに含めない', () => {
+  assert.match(statsLabel({games:0,win_rate:null}), /まだ/);
+  assert.equal(statsLabel({games:2,wins:0,losses:2,win_rate:0}), '0勝 2敗 · 勝率 0%');
+  const text = statsGuide('stats_secret','https://game.example');
+  assert.match(text, /get_stats/);
+  assert.match(text, /GET https:\/\/game\.example\/agent\/v1\/stats /);
+  assert.match(text, /Authorization: Bearer/);
+  assert.equal(text.match(/stats_secret/g).length,1);
+  assert.doesNotMatch(text, /https:\/\/\S*stats_secret/);
+});

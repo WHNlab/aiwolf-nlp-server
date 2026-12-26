@@ -1,3 +1,4 @@
+import { profileHtml, bindProfile } from './profile.js?v=__ASSET_VERSION__';
 import { rentalCaps, $, app, viewBadge, connBadge, headerRoom, state, rentalNameLimit, rentalNameLength, validateRentalName, bindRentalNameCounter, toast, api, setupPrompt, copyTextarea, statusLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { selectedAgentCount, showPresets, quickPayload } from './home.js?v=__ASSET_VERSION__';
 let homeTimer = null;
@@ -30,6 +31,7 @@ export async function renderHome(revision) {
       <ol class="muse-steps" aria-label="Muse 参戦の3ステップ"><li>席で案内をコピー</li><li>Muse に貼る</li><li>接続されたら準備完了</li></ol>
       ${rentalCaps.full ? '<p class="sticky">レンタルAIは全枠使用中です。自分のAIで公開ルームに参加、または観戦できます。</p>' : ''}
     </section>
+    ${profileHtml()}
     <section class="room-directory" aria-label="公開ルーム">
       <div class="directory-heading"><div><span class="owner-eyebrow">ROOMS</span><h2>公開ルーム</h2></div><p class="field-hint">ルーム名・RoomIDで検索</p></div>
       <label class="field"><span class="sr-only">公開ルームを検索</span><input id="room-search" type="search" placeholder="ルーム名・RoomIDで検索" autocomplete="off"></label>
@@ -178,6 +180,7 @@ export async function renderHome(revision) {
     const id = e.target.room_id.value.trim();
     if (id) location.hash = '#/rooms/' + id;
   };
+  bindProfile($('#profile'));
   $('#setup-prompt').value = setupPrompt();
   const showDirectory = (target, rooms, empty) => {
     const el = $(target);

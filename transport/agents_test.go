@@ -213,6 +213,21 @@ func TestAgentGame(t *testing.T) {
 				}
 			}
 			rm.Wait()
+			profile := send("/api/v1/profile", "", host.Token, nil, 200)
+			require.Equal(t, float64(1), profile["games"])
+			require.Zero(t, profile["substituted"])
+			require.Zero(t, send("/api/v1/profile", "", guest.Token, nil, 200)["games"])
+			result := send(path, "", host.Token, nil, 200)
+			require.Equal(t, profile["win_rate"], result["viewer"].(object)["stats"].(object)["win_rate"])
+			require.NotContains(t, send(path, "", guest.Token, nil, 200)["viewer"].(object), "stats")
+			key := send("/api/v1/profile/stats-key", "", host.Token, object{"enabled": true}, 200)["stats_key"].(string)
+			var stats object
+			if remote {
+				stats = call("get_stats", "", object{"stats_key": key})
+			} else {
+				stats = send("/agent/v1/stats", key, "", nil, 200)
+			}
+			require.Equal(t, profile["win_rate"], stats["stats"].(object)["win_rate"])
 			if tc.config == "freeform_5" {
 				require.GreaterOrEqual(t, spoken, cfg.Game.Talk.MaxCount.PerAgent)
 				events, _ := rm.History(r, nil, 0)

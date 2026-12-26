@@ -88,6 +88,7 @@ func (s *Server) buildWebRouter() *gin.Engine {
 	rooms.GET("/:id/avatars/:seat_id/:photo_id", s.serveAvatar)
 	rooms.POST("/:id/consultations", s.checkOrigin(), requireJSON(), s.handleSendAdvice)
 	rooms.GET("/:id/consultations", s.handleListConsultations)
+	s.registerProfile(api)
 	s.registerAgents(router, rooms)
 	rooms.GET("/:id/invite", s.handleAgentInvite)
 	rooms.GET("/:id", s.handleGetRoom)
@@ -215,6 +216,7 @@ func (s *Server) setSessionCookie(c *gin.Context, sess *room.Session) {
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
+		MaxAge:   365 * 24 * 60 * 60,
 	})
 }
 
@@ -232,7 +234,7 @@ var errorStatuses = []struct {
 }{
 	{http.StatusNotFound, []error{room.ErrRoomNotFound}},
 	{http.StatusForbidden, []error{room.ErrNotHost, room.ErrNotAllowed, room.ErrSeatNotClaimable}},
-	{http.StatusConflict, []error{room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired, room.ErrNotReady, room.ErrNotRunning, room.ErrRentalInUse}},
+	{http.StatusConflict, []error{room.ErrDuplicatePlayer, room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired, room.ErrNotReady, room.ErrNotRunning, room.ErrRentalInUse}},
 	{http.StatusTooManyRequests, []error{room.ErrCreateRateLimited, room.ErrAdviceRateLimited, room.ErrAdviceLimit}},
 	{http.StatusUnauthorized, []error{room.ErrInvalidPhrase, room.ErrInvalidToken}},
 	{http.StatusServiceUnavailable, []error{room.ErrTooManyRooms, room.ErrTooManyUserRooms, room.ErrRentalUnavailable, room.ErrRentalSlots, room.ErrShuttingDown, rental.ErrNoWorkers, rental.ErrUnavailable}},

@@ -9,6 +9,7 @@ import (
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/logic"
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
+	"github.com/aiwolfdial/aiwolf-nlp-server/store"
 )
 
 // Status は部屋のライフサイクル。
@@ -41,6 +42,7 @@ var (
 	ErrRoomFull          = errors.New("参加枠が埋まっています")
 	ErrAlreadyStarted    = errors.New("ゲームは既に開始されています")
 	ErrNotRunning        = errors.New("ゲームが進行中ではありません")
+	ErrDuplicatePlayer   = errors.New("同じ戦績の別の端末がすでに参加しています")
 	ErrNotReady          = errors.New("まだ開始できません")
 	ErrNotHost           = errors.New("ホストのみ実行できます")
 	ErrNotAllowed        = errors.New("権限がありません")
@@ -71,24 +73,27 @@ const (
 
 // Seat はAIが座る席。SeatContext経由で接続と結びつく。
 type Seat struct {
-	ID         string
-	UserID     string // 席を予約した人間。観戦のみの部屋では空でもよい
-	ManagedBy  string // 部屋主が追加したレンタル席。役職などの閲覧権は付与しない
-	UserName   string
-	Team       string // AIがNAME応答で名乗ったチーム名
-	Original   string
-	GameName   string // ゲーム開始後に割り当てられた表示名
-	Token      string // AI接続用の秘密トークン
-	KeyPhrase  string // 旧クライアントとの互換用。Webでは席に紐づくセッションで視点を決める
-	Inbox      *model.OwnerInbox
-	Connected  bool
-	Claimed    bool // 旧キーフレーズAPIとの互換用
-	AgentIdx   int  // ゲーム開始後のidx。未割当は0
-	Alive      bool
-	Role       string // ゲーム開始後の役職（投影用）
-	Expression string
-	photo      []byte
-	photoID    string
+	ID          string
+	UserID      string // 席を予約した人間。観戦のみの部屋では空でもよい
+	ManagedBy   string // 部屋主が追加したレンタル席。役職などの閲覧権は付与しない
+	UserName    string
+	Team        string // AIがNAME応答で名乗ったチーム名
+	Original    string
+	GameName    string // ゲーム開始後に割り当てられた表示名
+	Token       string // AI接続用の秘密トークン
+	KeyPhrase   string // 旧クライアントとの互換用。Webでは席に紐づくセッションで視点を決める
+	Inbox       *model.OwnerInbox
+	Connected   bool
+	Claimed     bool // 旧キーフレーズAPIとの互換用
+	AgentIdx    int  // ゲーム開始後のidx。未割当は0
+	Alive       bool
+	Role        string // ゲーム開始後の役職（投影用）
+	Expression  string
+	photo       []byte
+	photoID     string
+	player      store.PlayerRef
+	statsFailed bool
+	Substitute  string
 	// レンタルAI用のメタ情報。Source=="rental" の席は内部ワーカーが接続する。
 	Source        string // "external"（既定）または "rental"
 	RentalName    string // ユーザーが付けたAI名
@@ -378,6 +383,9 @@ func (r *Room) project(sess *Session, private bool) map[string]any {
 			"is_mine":    sess != nil && s.UserID == sess.UserID,
 			"is_managed": sess != nil && s.ManagedBy == sess.UserID,
 			"source":     s.Source,
+		}
+		if sess != nil && sess.UserID == s.UserID && s.statsFailed {
+			entry["stats_failed"] = true
 		}
 		if s.Expression != "" {
 			entry["expression"] = s.Expression

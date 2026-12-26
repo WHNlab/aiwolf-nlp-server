@@ -291,3 +291,18 @@ Seats can run an agent hosted by the server's OpenAI API key. Players only enter
   2. Determine today's spend from the backup file and the OpenAI usage page.
   3. Replace `rental-usage.json` with `{"day":"YYYY-MM-DD","spent_usd":<today's spend>}` (`day` is the date in JST).
   4. Start the server.
+
+## Personal results and device recovery
+
+Web rooms require no sign-up. Results are associated with a one-year HttpOnly browser cookie and stored under `AIWOLF_DATA_DIR/players` (default `data/players`). Win, loss and substitution counts and credential hashes outlive the 30-day replay retention period. Names and photos are never used to identify players. Only one server instance may write this directory.
+
+| Method and path | Operation |
+| --- | --- |
+| `GET /api/v1/profile` | Your `games`, `wins`, `losses`, `win_rate` (percentage to one decimal, null before the first result), `substituted`, `has_recovery`, `has_stats_key` |
+| `POST /api/v1/profile/recovery` | Send `{}` to get a human-only `recovery_code`. Invalidates the previous code. |
+| `POST /api/v1/profile/restore` | Send `{"code":"…"}` to recover results and get a cookie and a replacement `recovery_code`. Consumes the old code. |
+| `POST /api/v1/profile/stats-key` | Send `{"enabled":true}` to issue or rotate a read-only `stats_key`. Set false to revoke it. |
+
+Send JSON from the same origin for updates. Codes and keys are only shown when issued. Keep your recovery code in a safe place before clearing cookies. The last eight devices retain access. Recovery does not merge records or grant control over a seat on the original device. Finish or leave active rooms before switching. If this device has results, first issue a recovery code for them.
+
+Your own seat counts once, including a rental seat. The winning team determines the result. The possessed belongs to the werewolf team. Spectators, extra rental seats and unfinished games do not count. Substitutions are excluded from the win rate. To share results with an AI, give it only the read-only key described in the [agent API](agent-api.md).

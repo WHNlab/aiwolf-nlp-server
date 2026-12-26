@@ -291,3 +291,18 @@ Web 画面は 12 MiB までの JPEG・PNG・WebP を端末内で切り抜き、1
   2. 退避ファイルとOpenAIの利用状況ページから、当日の利用額を確認します。
   3. `rental-usage.json` を `{"day":"YYYY-MM-DD","spent_usd":<当日の利用額>}` に書き換えます（`day` は日本時間の日付）。
   4. サーバを起動します。
+
+## 自分の戦績と端末の復旧
+
+Web ルームでは登録不要です。ブラウザの HttpOnly Cookie（有効期間 1 年）にひも付く戦績をサーバーの `AIWOLF_DATA_DIR/players` に保存します。既定は `data/players` です。リプレイの30日期限とは別に、勝敗数・代打への交代数・資格情報の照合用ハッシュを保存します。名前や写真での照合はしません。複数インスタンスからの同時書き込みには対応しません。
+
+| メソッド・パス | 操作 |
+| --- | --- |
+| `GET /api/v1/profile` | 自分の `games`, `wins`, `losses`, `win_rate`（百分率、小数1桁、未対戦は null）, `substituted`, `has_recovery`, `has_stats_key` |
+| `POST /api/v1/profile/recovery` | `{}` で人間用の `recovery_code` を発行。前のコードは無効 |
+| `POST /api/v1/profile/restore` | `{"code":"…"}` で戦績を復旧し、Cookie と新しい `recovery_code` を発行。使用したコードは無効 |
+| `POST /api/v1/profile/stats-key` | `{"enabled":true}` で閲覧専用の `stats_key` を発行・更新。false で失効 |
+
+更新は同一オリジンで JSON を送信します。コード・キーは発行時にだけ表示します。Cookie を消す前に、復旧コードを人間が安全な場所に保管してください。復旧に使える端末は直近8台です。戦績は合算せず、別の端末から元の部屋の席を操作できません。主催・参加中の端末では切り替えできません。既に戦績がある端末では先にその復旧コードを発行します。
+
+自分の1席の勝敗を陣営で判定します。狂人は人狼陣営です。レンタルの自席も含み、観戦・追加のレンタル席・勝敗なしは除外します。代打への交代は勝率の分母に含めません。AI に戦績を見せる場合は [AI 参加 API](agent-api.md) の閲覧キーだけを渡してください。

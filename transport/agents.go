@@ -14,6 +14,7 @@ import (
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/agentsession"
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
+	"github.com/aiwolfdial/aiwolf-nlp-server/store"
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -21,6 +22,7 @@ import (
 type agentAPI struct {
 	*agentsession.Manager
 	attempts *ipRateLimiter
+	players  *store.Players
 }
 
 var errRate = errors.New("リクエストが多すぎます。しばらく待ってください")
@@ -88,6 +90,11 @@ func (s *Server) webOrigin(c *gin.Context) string {
 func (s *Server) roomView(r *room.Room, sess *room.Session) map[string]any {
 	out := r.ProjectWithPrivate(sess)
 	viewer := out["viewer"].(map[string]any)
+	if out["status"] == string(room.StatusFinished) && viewer["own_seat"] != "" && s.roomManager.Players != nil {
+		if profile, err := s.roomManager.Players.Profile(store.Device(sess.Token)); err == nil {
+			viewer["stats"] = profile.Stats
+		}
+	}
 	if s.agents != nil && viewer["own_seat"] != "" {
 		if seat, _, waiting := r.AgentSeat(sess); seat != "" {
 			id, active := s.agents.Status(seat)
@@ -105,7 +112,7 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 		host = "127.0.0.1"
 	}
 	s.agents = agentsession.New("ws://" + net.JoinHostPort(host, strconv.Itoa(ws.Port)) + "/ws")
-	a := agentAPI{s.agents, newIPRateLimiter(30, time.Minute)}
+	a := agentAPI{Manager: s.agents, attempts: newIPRateLimiter(30, time.Minute), players: s.playerStore()}
 	limit := newIPRateLimiter(1200, time.Minute)
 	guard := func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
@@ -156,6 +163,7 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 			reply(c)(a.join(c.Request.Context(), c.RemoteIP(), in))
 		}
 	})
+	api.GET("/stats", func(c *gin.Context) { reply(c)(a.stats(bearer(c))) })
 	api.GET("/state", func(c *gin.Context) { reply(c)(a.State(c.Request.Context(), bearer(c))) })
 	api.GET("/wait", func(c *gin.Context) {
 		after, err := strconv.Atoi(c.DefaultQuery("after", "0"))
@@ -216,6 +224,11 @@ func (a agentAPI) mcpHandler(public bool) http.Handler {
 			wait = *in.Wait
 		}
 		return a.Wait(ctx, in.Session, in.After, wait)
+	})
+	tool(server, "get_stats", "所有者が発行した戦績閲覧キーだけで、通算勝率・勝敗・交代数を確認します。復旧コードや席のsessionは不要です。", true, func(ctx context.Context, in struct {
+		Key string `json:"stats_key"`
+	}) (map[string]any, error) {
+		return a.stats(in.Key)
 	})
 	tool(server, "get_state", "自席の現在状態と結果履歴を取得。", true, func(ctx context.Context, in sessionInput) (map[string]any, error) { return a.State(ctx, in.Session) })
 	tool(server, "act", "pendingのrequest_idと、発言はtext、対象指定はtargetsからtargetを送り、任意で所有者宛のnoteを添える。TALKではexpressionにneutral, smile, think, surprise, doubt, worryのいずれかを指定可能。", false, func(ctx context.Context, in actInput) (map[string]any, error) { return a.Act(in.Session, in.Action) })

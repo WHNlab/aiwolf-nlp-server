@@ -26,6 +26,7 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/rental"
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
 	"github.com/aiwolfdial/aiwolf-nlp-server/service"
+	"github.com/aiwolfdial/aiwolf-nlp-server/store"
 	"github.com/aiwolfdial/aiwolf-nlp-server/util"
 	"github.com/gorilla/websocket"
 )
@@ -129,6 +130,10 @@ func NewServer(config model.Config) (*Server, error) {
 		dataDir := os.Getenv("AIWOLF_DATA_DIR")
 		if dataDir == "" {
 			dataDir = filepath.Join("data")
+		}
+		server.roomManager.Players, err = store.NewPlayers(filepath.Join(dataDir, "players"))
+		if err != nil {
+			return nil, fmt.Errorf("戦績の保存先を初期化できません: %w", err)
 		}
 		server.rentalManager = rental.NewManager(config, os.Getenv("OPENAI_API_KEY"), dataDir)
 		server.roomManager.SetRentalDriver(server.rentalManager)

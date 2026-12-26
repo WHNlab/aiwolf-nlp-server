@@ -16,6 +16,7 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/logic"
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/observer"
+	"github.com/aiwolfdial/aiwolf-nlp-server/store"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -23,7 +24,8 @@ import (
 // 既存の待機部屋とは別経路で、seat_token 付き接続のみをここに流す。
 // ロック順: quickMu → rentalMu または drainMu → Manager.mu → Room.mu。
 type Manager struct {
-	base       model.Config // サーバ起動時の設定。ルームごとに人数だけ差し替えたコピーを使う。
+	Players    *store.Players // 起動時に設定。対戦記録と異なり、戦績は本人だけが参照する。
+	base       model.Config   // サーバ起動時の設定。ルームごとに人数だけ差し替えたコピーを使う。
 	newObserve func() observer.GameObserver
 	rental     atomic.Value // RentalDriver。r.mu 内でも安全に読むためatomicにする
 	quickMu    sync.Mutex
@@ -167,7 +169,13 @@ func (m *Manager) GetOrCreateSession(token string) (*Session, bool) {
 	if len(m.sessions) >= maxSessions {
 		m.evictSessionLocked()
 	}
-	s := &Session{Token: genToken(16), UserID: "u-" + ulid.Make().String(), Created: m.clock(), lastSeen: m.clock()}
+	if m.Players == nil {
+		token = genToken(16)
+	} else if token == "" || !m.Players.Resume(token) {
+		token = store.NewDevice()
+	}
+	// 再起動や戦績の復旧後はルームでの権限を引き継がない。
+	s := &Session{Token: token, UserID: "u-" + ulid.Make().String(), Created: m.clock(), lastSeen: m.clock()}
 	m.sessions[s.Token] = s
 	return s, true
 }
@@ -345,7 +353,7 @@ func (m *Manager) createRoom(sess *Session, p CreateParams, allowCreate func() b
 		for i, agent := range p.RentalAgents {
 			var seat *Seat
 			if i == 0 {
-				seat = m.addSeatLocked(r, member)
+				seat = m.addSeatLocked(r, member, sess)
 			} else {
 				seat = &Seat{ID: "s" + ulid.Make().String(), ManagedBy: sess.UserID, UserName: p.UserName, Token: genToken(24), KeyPhrase: genToken(6), Inbox: model.NewOwnerInbox(), Alive: true}
 				r.Seats = append(r.Seats, seat)
@@ -360,7 +368,7 @@ func (m *Manager) createRoom(sess *Session, p CreateParams, allowCreate func() b
 			rentalSeats = append(rentalSeats, seat)
 		}
 	case p.AgentSource == "" || p.AgentSource == "external":
-		m.addSeatLocked(r, member)
+		m.addSeatLocked(r, member, sess)
 	}
 	m.addPlaceholderSeatsLocked(r)
 	for _, seat := range rentalSeats {
@@ -375,10 +383,11 @@ func (m *Manager) createRoom(sess *Session, p CreateParams, allowCreate func() b
 }
 
 // addSeatLocked はメンバー用の席を一つ追加する。r.mu保持中に呼ぶ。
-func (m *Manager) addSeatLocked(r *Room, member *Member) *Seat {
+func (m *Manager) addSeatLocked(r *Room, member *Member, sess *Session) *Seat {
 	seat := &Seat{
 		ID:        "s" + ulid.Make().String(),
 		UserID:    member.UserID,
+		player:    store.Device(sess.Token),
 		UserName:  member.Name,
 		Token:     genToken(24),
 		KeyPhrase: genToken(6), // 旧クライアント用の値を維持する。
@@ -506,6 +515,12 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 		if r.Status != StatusWaiting {
 			return nil, ErrAlreadyStarted
 		}
+		player := store.Device(sess.Token)
+		for _, seat := range r.Seats {
+			if seat.player.Same(player) {
+				return nil, ErrDuplicatePlayer
+			}
+		}
 		available = r.freeSeatLocked()
 		if available == nil {
 			return nil, ErrRoomFull
@@ -535,6 +550,7 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 			m.reserveRentalLocked(r)
 		}
 		available.UserID = sess.UserID
+		available.player = store.Device(sess.Token)
 		available.UserName = name
 		member.SeatID = available.ID
 	}
@@ -553,6 +569,7 @@ func (m *Manager) Join(r *Room, sess *Session, name, mode, agentSource, rentalNa
 // resetOccupant は前の利用者の情報を残さず、席を空席に戻す。
 func (s *Seat) resetOccupant() {
 	s.UserID, s.UserName = "", ""
+	s.player = store.PlayerRef{}
 	s.Connected, s.Claimed = false, false
 	s.Team, s.Original = "", ""
 	s.Source = "external"
@@ -902,6 +919,7 @@ func (m *Manager) startGame(r *Room) error {
 		} else {
 			r.Status = StatusFinished
 			r.WinSide = string(win)
+			m.recordResultsLocked(r, win)
 		}
 		r.finishedAt = time.Now()
 		m.releaseGameLocked(r)
