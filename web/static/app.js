@@ -1,5 +1,5 @@
 import { closeAvatar } from './avatar.js?v=__ASSET_VERSION__';
-import { rentalCaps, $, app, viewBadge, connBadge, headerRoom, state, rentalNameLimit, rentalNameLength, validateRentalName, bindRentalNameCounter, api, updateViewBadge, escapeHtml } from './common.js?v=__ASSET_VERSION__';
+import { rentalCaps, refreshRentalCaps, rentalLimit, $, app, viewBadge, connBadge, headerRoom, state, rentalNameLimit, rentalNameLength, validateRentalName, bindRentalNameCounter, api, updateViewBadge, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { createFeed, CONNECTION_LABEL } from './feed.js?v=__ASSET_VERSION__';
 import { renderHome, stopHome } from './cover.js?v=__ASSET_VERSION__';
 import { renderLobby, stopLobby } from './waiting.js?v=__ASSET_VERSION__';
@@ -39,8 +39,6 @@ async function renderRoom(roomId, revision = state.revision) {
   state.events = [];
   state.cursor = 0;
   state.quietSeq = 0;
-  try { Object.assign(rentalCaps, await api('/api/v1/rental-capabilities')); } catch (_) { /* 既定値のまま */ }
-  if (revision !== state.revision) return;
   let data;
   try { data = await api('/api/v1/rooms/' + roomId); }
   catch (e) {
@@ -54,6 +52,7 @@ async function renderRoom(roomId, revision = state.revision) {
   if (!REPLAYABLE_STATUS.includes(data.status)) updateViewBadge(data.viewer);
 
   if (joinFormMode(data)) {
+    if (!await refreshRentalCaps(revision)) return;
     renderJoin(data);
     return subscribeEvents(roomId);
   }
@@ -69,19 +68,32 @@ async function renderRoom(roomId, revision = state.revision) {
   else { connBadge.hidden = true; document.body.classList.remove('connection-lost'); }
 }
 
+function syncJoinCapacity(data) {
+  const form = $('#join-form');
+  const option = form?.querySelector('input[value=rental]');
+  if (!option) return;
+  const available = rentalLimit(rentalCaps, data.agent_count, data.mode) > 0;
+  option.disabled = !available && !option.checked;
+  $('button[type=submit]',form).disabled = form.hasAttribute('aria-busy') || (option.checked && !available);
+  const status = $('#join-rental-status');
+  status.hidden = available || (!option.checked && !rentalCaps.full);
+  status.textContent = rentalCaps.full ? 'レンタルAIは全枠使用中です。自分のAIで参加するか、観戦してください。'
+    : rentalCaps.reason || 'レンタルAIは現在利用できません。';
+}
+
 function renderJoin(data, name = '') {
   stopLobby();
   clearMuse();
   closeAvatar();
   state.pendingAdvice = state.composingField = null;
-  const rentalOK = rentalCaps.available && (rentalCaps.supported_counts || []).includes(data.agent_count) && (rentalCaps.supported_modes || []).includes(data.mode || 'turn');
+  const rentalOK = rentalLimit(rentalCaps, data.agent_count, data.mode) > 0;
   app.innerHTML = `
     <div class="page"><div class="paper panel" style="max-width:560px;margin:0 auto">
       <span class="sticky">${escapeHtml(data.name)}</span>
       <h2 style="margin-top:14px">このルームに入室</h2>
       <p class="field-hint">参加AI数: ${data.agent_count}人 / 接続済み <span id="join-connected">${data.connected}</span></p>
       <p class="field-hint">試合が始まると、このまま名前を入力せずに公開視点で観戦できます。</p>
-      ${rentalCaps.full ? '<p>レンタルAIは全枠使用中です。自分のAIで参加するか、観戦してください。</p>' : ''}
+      <p class="field-hint" id="join-rental-status" role="status" hidden></p>
       <form id="join-form">
         <label class="field"><span class="field-label">あなたの名前</span>
           <input type="text" name="name" maxlength="24" required placeholder="例: ゆうき">
@@ -119,6 +131,7 @@ function renderJoin(data, name = '') {
   const skillLimit = rentalCaps.max_skill_length || 200;
   if (jf.mode) {
     const syncJoinRental = () => {
+      syncJoinCapacity(data);
       const show = jf.mode.value === 'rental';
       jf.name.required = jf.mode.value !== 'spectate';
       jf.name.placeholder = jf.name.required ? '例: ゆうき' : '観戦のみなら省略可';
@@ -148,6 +161,7 @@ function renderJoin(data, name = '') {
     const err = $('#join-error');
     err.hidden = true;
     const isRental = f.mode.value === 'rental';
+    if (f.hasAttribute('aria-busy') || (isRental && !rentalLimit(rentalCaps, data.agent_count, data.mode))) return;
     if (isRental && rentalNameLength(f.rental_name.value) > rentalNameLimit) {
       err.textContent = 'Bot名（チーム名）は6文字以内で入力してください';
       err.hidden = false;
@@ -160,6 +174,7 @@ function renderJoin(data, name = '') {
     }
     const revision = state.revision;
     const submit = f.querySelector('button[type="submit"]');
+    f.setAttribute('aria-busy','true');
     submit.disabled = true;
     try {
       const out = await api(`/api/v1/rooms/${data.room_id}/join`, {
@@ -179,7 +194,14 @@ function renderJoin(data, name = '') {
       if (revision !== state.revision) return;
       renderRoomView(out);
       if (['waiting', 'starting', 'running'].includes(out.status)) subscribeEvents(out.room_id);
-    } catch (ex) { err.textContent = ex.message; err.hidden = false; submit.disabled = false; }
+    } catch (ex) {
+      if (!f.isConnected) return;
+      err.textContent = ex.message;
+      err.hidden = false;
+      f.removeAttribute('aria-busy');
+      submit.disabled = false;
+      syncJoinCapacity(data);
+    }
   };
 }
 
@@ -297,6 +319,12 @@ async function syncRoom(current) {
         } else {
           $('#join-connected').textContent = fresh.connected;
         }
+        if (formMode === 'open' && Date.now() >= current.nextCaps) {
+          current.nextCaps = Date.now() + 9000;
+          refreshRentalCaps(state.revision).then(updated => {
+            if (updated && current.active) syncJoinCapacity(fresh);
+          });
+        }
         continue;
       }
       if (state.room.viewer.own_seat && !fresh.viewer.own_seat) {
@@ -349,7 +377,7 @@ async function syncRoom(current) {
 
 function subscribeEvents(roomId) {
   stopUpdates();
-  const current = { roomId, catchingUp: true, active: true, syncing: false, queued: false, conn: null };
+  const current = { roomId, catchingUp: true, active: true, syncing: false, queued: false, conn: null, nextCaps:Date.now()+9000 };
   feed = current;
   state.sync = () => { current.reload = true; syncRoom(current); };
   state.switchView = async mode => {

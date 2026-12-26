@@ -129,10 +129,10 @@ func (m *Manager) RentalCapabilities() map[string]any {
 			}
 		}
 	}
-	if m.base.Game.Talk.Duration != nil || m.base.Game.Whisper.Duration != nil {
-		ok, reason = false, "ターン制のルームのみレンタルAIに対応しています"
-		slots = 0
-		full = false
+	counts := []int{5}
+	if _, five := m.base.Logic.Roles[5]; !five || m.base.Game.Talk.Duration != nil || m.base.Game.Whisper.Duration != nil {
+		ok, reason, slots, full = false, "レンタルAIは5人のターン制ルームで利用できます", 0, false
+		counts = []int{}
 	}
 	return map[string]any{
 		"total_slots":      MaxRentalSlots,
@@ -141,7 +141,7 @@ func (m *Manager) RentalCapabilities() map[string]any {
 		"available_slots":  slots,
 		"reason":           reason,
 		"max_skill_length": 200,
-		"supported_counts": []int{5},
+		"supported_counts": counts,
 		"supported_modes":  []string{"turn"},
 	}
 }

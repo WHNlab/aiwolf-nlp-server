@@ -226,3 +226,15 @@ test('推理再生中は囁きや役職行動を再生位置・効果音・場�
   assert.deepEqual(replayFrame(room,visible,3,false,events).events,visible.slice(0,3));
   assert.deepEqual(replayFrame(room,visible,4,false,events).events,events);
 });
+
+test('レンタルの選択は最新の利用可否、残り枠、人数と対戦方式に従う', async () => {
+  const {rentalLimit} = await import('../static/common.js');
+  const caps = {available:true, total_slots:3, available_slots:2, supported_counts:[5], supported_modes:['turn']};
+  assert.equal(rentalLimit(caps), 2);
+  assert.equal(rentalLimit({...caps,available_slots:4}), 3);
+  assert.equal(rentalLimit({...caps,available_slots:0}), 0);
+  assert.equal(rentalLimit({...caps,available:false}), 0);
+  assert.equal(rentalLimit(caps,7), 0);
+  assert.equal(rentalLimit(caps,5,'freeform'), 0);
+  assert.equal(rentalLimit({}), 0);
+});

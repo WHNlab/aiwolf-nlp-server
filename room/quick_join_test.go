@@ -100,6 +100,10 @@ func TestQuickJoinRentalCapacity(t *testing.T) {
 func TestQuickJoinDefaultAndCreationLimit(t *testing.T) {
 	m, _ := newBatchRentalManager(t)
 	delete(m.base.Logic.Roles, 5)
+	caps := m.RentalCapabilities()
+	if caps["available"] != false || caps["full"] != false || caps["available_slots"] != 0 || len(caps["supported_counts"].([]int)) != 0 {
+		t.Fatal("5人村がない場合にレンタルAIを選べます", caps)
+	}
 	s, _ := m.GetOrCreateSession("")
 	p := QuickJoinParams{Name: "主"}
 	if _, _, err := m.QuickJoin(s, p, func() bool { return false }); err != ErrCreateRateLimited || len(m.ListRooms("active", "")) != 0 {
