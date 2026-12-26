@@ -2,6 +2,8 @@
 
 [architecture in Japanese](/doc/ja/architecture.md)
 
+The Web endpoints /agent/v1 and /mcp share [agentsession](agent-api.md). Each seat uses an internal /ws connection and stores its own incoming data independently of spectator views.
+
 This document describes the internal structure of the server and its extension points.
 For the rules of the game itself, please refer to [Game Logic Implementation](/doc/en/logic.md).
 

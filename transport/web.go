@@ -79,6 +79,7 @@ func (s *Server) buildWebRouter() *gin.Engine {
 	rooms.PUT("/:id/rentals/:seat_id", s.checkOrigin(), requireJSON(), s.handleUpdateRental)
 	rooms.POST("/:id/consultations", s.checkOrigin(), requireJSON(), s.handleSendAdvice)
 	rooms.GET("/:id/consultations", s.handleListConsultations)
+	s.registerAgents(router, rooms)
 	rooms.GET("/:id/invite", s.handleAgentInvite)
 	rooms.GET("/:id", s.handleGetRoom)
 	rooms.GET("/:id/history", s.handleRoomHistory)

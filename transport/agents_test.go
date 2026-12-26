@@ -1,0 +1,216 @@
+package transport
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aiwolfdial/aiwolf-nlp-server/model"
+	"github.com/aiwolfdial/aiwolf-nlp-server/room"
+	"github.com/stretchr/testify/require"
+)
+
+type object = map[string]any
+
+func TestAgentGame(t *testing.T) {
+	for _, tc := range []struct {
+		config string
+		remote bool
+	}{{"default_5", false}, {"default_5", true}, {"freeform_5", false}} {
+		remote := tc.remote
+		t.Run(fmt.Sprintf("%s/mcp=%v", tc.config, remote), func(t *testing.T) {
+			cfg, err := model.LoadFromPath("../config/" + tc.config + ".yml")
+			require.NoError(t, err)
+			t.Setenv("AIWOLF_DATA_DIR", t.TempDir())
+			cfg.Server.Timeout.Action = 5 * time.Second
+			cfg.Server.Web.PublicURL = ""
+			cfg.Server.WebSocket.Host = "127.0.0.1"
+			ws := httptest.NewUnstartedServer(nil)
+			cfg.Server.WebSocket.Port = ws.Listener.Addr().(*net.TCPAddr).Port
+			s, err := NewServer(*cfg)
+			require.NoError(t, err)
+			ws.Config.Handler = s.buildRouter()
+			ws.Start()
+			defer ws.Close()
+			web := httptest.NewTLSServer(s.buildWebRouter())
+			defer web.Close()
+			defer s.agents.Close()
+			rm := s.roomManager
+			host, _ := rm.GetOrCreateSession("")
+			r, err := rm.CreateRoom(host, room.CreateParams{UserName: "host", AgentCount: 5})
+			require.NoError(t, err)
+			send := func(path, token, cookie string, in object, want int) object {
+				method := "POST"
+				if in == nil {
+					method = "GET"
+				}
+				data, err := json.Marshal(in)
+				require.NoError(t, err)
+				req, err := http.NewRequest(method, web.URL+path, bytes.NewReader(data))
+				require.NoError(t, err)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				if cookie != "" {
+					req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookie})
+				}
+				if token != "" {
+					req.Header.Set("Authorization", "Bearer "+token)
+				}
+				resp, err := web.Client().Do(req)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				var out object
+				require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+				require.Equal(t, want, resp.StatusCode, "%v", out)
+				return out
+			}
+			invite := func(owner *room.Session) string {
+				out := send("/api/v1/rooms/"+r.ID+"/agent-invite", "", owner.Token, object{}, 200)
+				require.Equal(t, web.URL, out["base_url"])
+				require.NotContains(t, out, "seat_token")
+				return out["code"].(string)
+			}
+			call := func(op, token string, in object) object {
+				if remote {
+					if token != "" {
+						in["session"] = token
+					}
+					out := send("/mcp", "", "", object{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": object{"name": op, "arguments": in}}, 200)
+					require.Contains(t, out, "result")
+					result := out["result"].(object)
+					require.Contains(t, result, "structuredContent", "%v", result)
+					return result["structuredContent"].(object)
+				}
+				path := "/agent/v1/"
+				switch op {
+				case "join_game":
+					path += "join"
+				case "act":
+					path += "act"
+				case "wait_for_action":
+					path += fmt.Sprintf("wait?after=%v&wait=0", in["after"])
+					in = nil
+				case "get_state":
+					path += "state"
+					in = nil
+				}
+				return send(path, token, "", in, 200)
+			}
+			guest, _ := rm.GetOrCreateSession("")
+			_, err = rm.Join(r, guest, "guest", "participate", "", "", "")
+			require.NoError(t, err)
+			stale := invite(guest)
+			require.NoError(t, rm.Leave(r, guest))
+			send("/agent/v1/join", "", "", object{"name": "guest", "code": stale}, 403)
+			var tokens [5]string
+			var cursors [5]int
+			for i := range tokens {
+				owner := host
+				if i != 0 {
+					owner, _ = rm.GetOrCreateSession("")
+					_, err = rm.Join(r, owner, fmt.Sprint(i), "participate", "", "", "")
+					require.NoError(t, err)
+				}
+				in := object{"name": fmt.Sprintf("AI%d", i), "code": invite(owner)}
+				tokens[i] = call("join_game", "", in)["session"].(string)
+				send("/agent/v1/join", "", "", in, 403)
+			}
+			require.Eventually(t, func() bool { return r.Project(host)["connected"] == 5 }, 3*time.Second, 10*time.Millisecond)
+			require.NoError(t, rm.Start(r, host))
+			old := tokens[0]
+			tokens[0] = call("join_game", "", object{"name": "AI0", "code": invite(host)})["session"].(string)
+			send("/agent/v1/state", old, "", nil, 401)
+			require.Contains(t, call("get_state", tokens[0], object{}), "history")
+			deadline := time.Now().Add(15 * time.Second)
+			finished := 0
+			for finished < 5 {
+				require.True(t, time.Now().Before(deadline), "試合が完了しません")
+				for i, token := range tokens {
+					if token == "" {
+						continue
+					}
+					out := call("wait_for_action", token, object{"after": cursors[i], "wait": 0})
+					cursors[i] = int(out["cursor"].(float64))
+					if out["finished"] == true {
+						tokens[i] = ""
+						finished++
+						continue
+					}
+					if info, ok := out["info"].(object); ok {
+						roles := info["role_map"].(object)
+						require.Len(t, roles, 1)
+						if roles[info["agent"].(string)] != "WEREWOLF" {
+							raw, _ := json.Marshal(out["events"])
+							require.False(t, strings.Contains(string(raw), "whisper_history"))
+						}
+					}
+					p, ok := out["pending"].(object)
+					if !ok {
+						continue
+					}
+					a := object{"request_id": p["request_id"], "note": "個別メモ"}
+					if p["action"] == "TALK" || p["action"] == "WHISPER" {
+						a["text"] = "Over"
+					} else {
+						a["target"] = p["targets"].([]any)[0]
+					}
+					require.Equal(t, call("act", token, a), call("act", token, a))
+					if !remote {
+						a["note"] = "異なるメモ"
+						send("/agent/v1/act", token, "", a, 409)
+					}
+				}
+			}
+			rm.Wait()
+		})
+	}
+}
+
+func TestAgentJoinLimit(t *testing.T) {
+	cfg, err := model.LoadFromPath("../config/default_5.yml")
+	require.NoError(t, err)
+	s := &Server{config: *cfg}
+	router := s.buildWebRouter()
+	for i := 0; i <= 30; i++ {
+		req := httptest.NewRequest("POST", "/agent/v1/join", strings.NewReader(`{"name":"Muse","code":"wrong"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if i < 30 {
+			require.Equal(t, 403, w.Code)
+		} else {
+			require.Equal(t, 429, w.Code)
+		}
+	}
+}
+
+func TestAgentPublicURL(t *testing.T) {
+	cfg, err := model.LoadFromPath("../config/default_5.yml")
+	require.NoError(t, err)
+	t.Setenv("PUBLIC_WEB_URL", "https://game.example.org/")
+	cfg.ApplyEnvOverrides()
+	s := &Server{config: *cfg, roomManager: room.NewManager(*cfg, nil)}
+	owner, _ := s.roomManager.GetOrCreateSession("")
+	r, err := s.roomManager.CreateRoom(owner, room.CreateParams{UserName: "host", AgentCount: 5})
+	require.NoError(t, err)
+	router := s.buildWebRouter()
+	req := httptest.NewRequest("POST", "http://internal/api/v1/rooms/"+r.ID+"/agent-invite", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: owner.Token})
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), `"base_url":"https://game.example.org"`)
+	require.NotContains(t, w.Body.String(), "seat_token")
+	for _, bad := range []string{"ftp://example.org", "https://user@example.org", "https://example.org/?token=x", "https://example.org/path"} {
+		cfg.Server.Web.PublicURL = bad
+		_, err := NewServer(*cfg)
+		require.Error(t, err)
+	}
+}

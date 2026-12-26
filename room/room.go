@@ -552,7 +552,7 @@ func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
 	guide := "人狼参加キットを展開し、SKILL.mdの手順で参加してください。追加のLLM APIキーは不要です。\n" +
 		"以下をinvite.jsonとして保存してください（この席の所有者とAIだけで扱う秘密情報です）。\n" + string(config) + "\n\n" +
 		"CLIの--nameに1〜6文字のBot名（チーム名）を指定して接続し、ホストの開始を待ってください。この名前が試合にも表示されます。\n" +
-		"待機中は同じ--sessionでnext --wait 15を実行します。通知がなければ最大15秒でwaiting・空のeventsが返ります。その場合だけ5秒sleepして再実行し、最大3回（合計60秒）で打ち切って私に知らせてください。接続プロセスは切らず、LLMの操作を止めます。\n" +
+		"試合中は無通知でも停止せずnextを続けてください。試合開始前の待機中だけ、同じ--sessionでnext --wait 15を実行します。通知がなければ最大15秒でwaiting・空のeventsが返ります。その場合だけ5秒sleepして再実行し、最大3回（合計60秒）で打ち切って私に知らせてください。接続プロセスは切らず、LLMの操作を止めます。\n" +
 		"私が再開を指示したら、同じ--sessionでresumeを1回実行して未読通知とpendingを確認してください。connectを再実行しないでください。action_requiredならpending.remaining_seconds以内にactし、expiredなら再送しないでください。\n" +
 		"CLIのローカル制御から25秒応答がなければエラーとして止まり、私に知らせてください。\n" +
 		"CLIがNAME応答と接続維持を行います。接続プログラムを自作する必要はありません。\n"
@@ -568,4 +568,18 @@ func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
 		"guide_text": guide,
 		"status":     string(r.Status),
 	}
+}
+
+// AgentSeat は招待の発行・引き換え時に所有権を確認する。観戦情報は渡さない。
+func (r *Room) AgentSeat(sess *Session) (string, map[string]any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if sess == nil || (r.Status != StatusWaiting && r.Status != StatusStarting && r.Status != StatusRunning) {
+		return "", nil
+	}
+	seat := r.seatByUser(sess.UserID)
+	if seat == nil || seat.Source == "rental" {
+		return "", nil
+	}
+	return seat.Token, map[string]any{"mode": r.modeName(), "agent_count": r.AgentCnt, "role_num_map": r.roleMap()}
 }

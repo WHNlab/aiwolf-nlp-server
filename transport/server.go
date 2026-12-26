@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aiwolfdial/aiwolf-nlp-server/agentsession"
 	"github.com/aiwolfdial/aiwolf-nlp-server/matchmaking"
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/observer"
@@ -44,6 +45,7 @@ type Server struct {
 	config              model.Config
 	upgrader            websocket.Upgrader
 	manager             *orchestrator.GameManager
+	agents              *agentsession.Manager
 	roomManager         *room.Manager
 	rentalManager       *rental.Manager
 	closeRental         func() // ゲーム終了後に呼ぶことをテストで確認できるようにする
@@ -58,6 +60,12 @@ type Server struct {
 }
 
 func NewServer(config model.Config) (*Server, error) {
+	if raw := config.Server.Web.PublicURL; raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || raw != u.Scheme+"://"+u.Host && raw != u.Scheme+"://"+u.Host+"/" {
+			return nil, errors.New("公開Web URLにはhttpまたはhttpsのオリジンを指定してください")
+		}
+	}
 	if raw := config.Server.WebSocket.PublicURL; raw != "" {
 		u, err := url.Parse(raw)
 		if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -238,6 +246,9 @@ func (s *Server) drain() {
 	}
 	if s.ttsBroadcaster != nil {
 		s.ttsBroadcaster.Close()
+	}
+	if s.agents != nil {
+		s.agents.Close()
 	}
 	if s.closeRental != nil {
 		s.closeRental()

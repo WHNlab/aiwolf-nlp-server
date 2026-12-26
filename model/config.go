@@ -27,9 +27,10 @@ type ServerConfig struct {
 		PublicURL string `yaml:"public_url"`
 	} `yaml:"web_socket"`
 	Web struct {
-		Enable bool   `yaml:"enable"`
-		Host   string `yaml:"host"`
-		Port   int    `yaml:"port"`
+		PublicURL string `yaml:"public_url"`
+		Enable    bool   `yaml:"enable"`
+		Host      string `yaml:"host"`
+		Port      int    `yaml:"port"`
 		// SecureCookie はTLS終端の背後で公開するときに有効にする。
 		SecureCookie bool `yaml:"secure_cookie"`
 	} `yaml:"web"`

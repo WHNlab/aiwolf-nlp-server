@@ -2,6 +2,8 @@
 
 [api in Japanese](/doc/ja/api.md)
 
+The Web port also provides the [agent API](agent-api.md). An owner issues a code with POST /api/v1/rooms/:id/agent-invite for redemption through /agent/v1/join or /mcp.
+
 In addition to the WebSocket endpoint for agents (`/ws`), the server provides a read-only HTTP API for health monitoring and spectating games.
 None of these endpoints modify anything (creating and starting rooms is done through the [Room API](#room-api-web-ui) described below).
 
