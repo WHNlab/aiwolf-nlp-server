@@ -7,6 +7,11 @@
 When running a released binary, `./.env` is loaded; when running directly from the repository, `./config/.env` is loaded.
 
 - `SECRET_KEY`: The secret key used for token verification when `server.authentication.enable` is set to `true` in the configuration file (at least 32 bytes).
+- `OPENAI_API_KEY`: OpenAI API key used by the rental AI. Rental AI is disabled when unset.
+- `AIWOLF_RENTAL_DAILY_USD`: Daily budget cap (USD) for the rental AI. Required to use rental AI; it is disabled when unset or 0.
+- `AIWOLF_RENTAL_MATCH_USD`: Budget cap (USD) per match. When unset or 0, the smaller of the daily cap and 1.0. Values above the daily cap are lowered to it.
+- `AIWOLF_DATA_DIR`: Where rental AI usage and related data are stored (default `data`; `/data` in the Docker image).
+- `AIWOLF_REPLAY_DIR`: Where match replays are stored (default `data/room-replays`; `/data/room-replays` in the Docker image).
 
 ### Overriding the Configuration
 
@@ -20,6 +25,8 @@ When they are not set, the values from the configuration file are used.
 - `PUBLIC_WS_URL`: Overrides `server.web_socket.public_url`.
 
 ## server (Server Settings)
+
+The configuration is validated at startup; the server does not start if there are unknown keys or invalid values.
 
 - `allowed_origins`: Origins other than the same host that may connect and read from a browser (`scheme://host[:port]`; `*` is not allowed). Empty by default. See [About the REST API](/doc/en/api.md).
 
@@ -58,7 +65,7 @@ For the same reason, `/realtime` and `/tts` are not published either.
 - `response`: Timeout duration for agent health checks.
 - `acceptable`: Grace period on the server side.
 
-- `max_continue_error_ratio`: The maximum ratio of error agents that can continue in the game.
+- `max_continue_error_ratio`: The maximum ratio of error agents that can continue in the game (0 to 1). The game is aborted when the count reaches the player count times this ratio, rounded up (at least 1).
 
 ## game (Game Settings)
 
@@ -83,7 +90,9 @@ For the same reason, `/realtime` and `/tts` are not published either.
 - `count_in_word`: Whether to count by the number of words.
 - `count_spaces`: Whether to include spaces when counting characters.
 - `per_talk`: The maximum number of characters per speech. If there is no limit, set it to `-1`.
-- `mention_length`: Additional characters when including mentions in a speech.
+- `mention_length`: Additional characters when including mentions in a speech. Set to -1 to disable.
+
+When omitted, `per_talk`, `mention_length`, `per_agent`, and `base_length` default to -1 (unlimited or disabled).
 - `per_agent`: The maximum number of characters a single agent can speak in a day. If there is no limit, set it to `-1`.
 - `base_length`: The minimum number of characters not included in the daily character limit for a single agent. If there is no limit, set it to `-1`.
 
@@ -97,12 +106,12 @@ Same as the [talk (Talk Phase Settings)](#talk-talk-phase-settings).
 
 ### vote (Voting Phase Settings)
 
-- `max_count`: The maximum number of re-votes allowed when there is a tie for 1st place.
+- `max_count`: The maximum number of re-votes allowed when there is a tie for 1st place (at least 1).
 - `allow_self_vote`: Whether to allow self-voting.
 
 ### attack_vote (Attack Phase Settings)
 
-- `max_count`: The maximum number of re-votes allowed when there is a tie for 1st place.
+- `max_count`: The maximum number of re-votes allowed when there is a tie for 1st place (at least 1).
 - `allow_self_vote`: Whether to allow self-voting.
 - `allow_no_target`: Whether to allow a day without an attack.
 

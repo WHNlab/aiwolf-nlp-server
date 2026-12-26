@@ -3,7 +3,7 @@
 [api in English](/doc/en/api.md)
 
 エージェント用の WebSocket (`/ws`) に加えて、サーバの死活監視とゲームの観戦のための読み取り専用 HTTP API を提供します。\
-ゲームの開始・停止や設定の投入といった更新系のエンドポイントはありません。
+これらのエンドポイントに更新系はありません（ルームの作成や開始などの更新は、後述の[ルーム API](#ルーム-api-web-ui)で行います）。
 
 ## Origin と CORS
 
@@ -47,23 +47,23 @@
 `room_id` 付きのルーム接続は席トークン（レンタルAIは内部トークンも）を認証とするため、PLAYER トークンは不要です。\
 無効な PLAYER トークンや席トークンの接続は、WebSocket へのアップグレード前に `401 Unauthorized` で拒否します。
 
-以下のいずれかの方法で渡します。
+以下のいずれかの方法で渡します。`/api/v1/games` はエージェント用のポート（既定 8081）で、`server.web.enable: false` の場合にのみ公開されます。
 
 ```bash
-curl "http://127.0.0.1:8080/api/v1/games?token=<TOKEN>"
-curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8080/api/v1/games
+curl "http://127.0.0.1:8081/api/v1/games?token=<TOKEN>"
+curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8081/api/v1/games
 ```
 
 トークンが無い、もしくは無効な場合は `401 Unauthorized` を返します。
 
 ## ルーム API (Web UI)
 
-`server.web.enable` が `true` の場合、Web UI 用の HTTP サーバ (`server.web.host` / `server.web.port`, 既定 8080) が別ポートで起動し、以下のルーム API を公開します。+人間の閲覧者は HttpOnly Cookie (`aiwolf_session`) のセッションで識別され、役職や個別のやり取りはセッションごとの閲覧権限でフィルタされます。+更新系のエンドポイントは Origin ヘッダによる CSRF 対策を行います。ボディを送る場合は `Content-Type: application/json`（`; charset=` 付き可）が必要で、それ以外は `415` です。ボディは64KBまでで、超えると `413` です。
+`server.web.enable` が `true` の場合、Web UI 用の HTTP サーバ (`server.web.host` / `server.web.port`, 既定 8080) が別ポートで起動し、以下のルーム API を公開します。人間の閲覧者は HttpOnly Cookie (`aiwolf_session`) のセッションで識別され、役職や個別のやり取りはセッションごとの閲覧権限でフィルタされます。更新系のエンドポイントは Origin ヘッダによる CSRF 対策を行います。ボディを送る場合は `Content-Type: application/json`（`; charset=` 付き可）が必要で、それ以外は `415` です。ボディは64KBまでで、超えると `413` です。
 
 | エンドポイント | 説明 |
 | --- | --- |
 | `GET /api/v1/room-presets` | 対応している人数・役職構成・通信方式の一覧 |
-| `GET /api/v1/rooms?status=active|finished&q=検索語` | 公開ルームの一覧。`active`（既定）は待機・開始中・進行中、`finished` は終了・中断した対戦記録。新しい順に最大50件 |
+| `GET /api/v1/rooms?status=active\|finished&q=検索語` | 公開ルームの一覧。`active`（既定）は待機・開始中・進行中、`finished` は終了・中断した対戦記録。新しい順に最大50件 |
 | `POST /api/v1/rooms` | ルームを作成する (body: `room_name`, `user_name`, `agent_count`, `mode`, `is_public`, `agent_source`, `rental_agents: [{name, skill}]`。従来の `rental_name` / `rental_skill` も利用可。公開が既定) |
 | `POST /api/v1/rooms/{id}/join` | 入室する (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`。mode=participate なら席を確保) |
 | `POST /api/v1/rooms/{id}/leave` | 待機中に退室する |
@@ -186,8 +186,10 @@ SSEは接続直後にコメント行 `: connected` を送り、25秒ごとに `h
 購読を開始した時点で直近のパケットが1件配信されるため、途中から接続しても現在状態を取得できます。\
 ゲームが終了すると配信は終了します。25秒ごとに `heartbeat` イベントも送ります。
 
+`server.web.enable: false` の場合の例です。
+
 ```bash
-curl -N http://127.0.0.1:8080/api/v1/games/<GAME_ID>/events
+curl -N http://127.0.0.1:8081/api/v1/games/<GAME_ID>/events
 ```
 
 ```text

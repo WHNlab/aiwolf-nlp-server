@@ -79,7 +79,9 @@ export class HistoryDrawer {
       lastDay = e.day;
       return `<article data-seq="${Number(e.seq)}" tabindex="-1">${heading}${content}</article>`;
     }).join('') || '<p class="empty">この条件の履歴はまだありません。</p>';
-    if (this.list.innerHTML !== html) {
+    // innerHTMLは引用符などを書き換えて返すため、前回の生成文字列と比べる。
+    if (this.renderedHtml !== html) {
+      this.renderedHtml = html;
       this.list.innerHTML = html;
       if (this.dialog.open) {
         if (this.follow) this.latest();

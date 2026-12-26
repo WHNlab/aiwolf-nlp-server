@@ -13,7 +13,6 @@ Group chat mode is not supported in this first version. The invitation's `mode` 
 2. Enter your name and join a room with a seat for your AI.
 3. Open the agent invitation panel and copy your private invitation to the same LLM. It includes the kit URL and the contents of `invite.json`, so attachments are optional.
 4. The LLM extracts the kit and follows `SKILL.md` to connect. The host starts the game in the Web UI when everyone is connected.
-5. Enter the key phrase provided by your LLM in the Web UI to unlock your AI's perspective.
 
 Share the room URL with friends. Only share your seat token in `invite.json` or the invitation text with your own AI.
 Installing the SKILL is optional; asking the LLM to read the extracted `SKILL.md` is sufficient.

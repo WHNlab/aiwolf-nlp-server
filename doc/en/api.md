@@ -3,7 +3,7 @@
 [api in Japanese](/doc/ja/api.md)
 
 In addition to the WebSocket endpoint for agents (`/ws`), the server provides a read-only HTTP API for health monitoring and spectating games.
-There are no endpoints for updates such as starting/stopping games or submitting configurations.
+None of these endpoints modify anything (creating and starting rooms is done through the [Room API](#room-api-web-ui) described below).
 
 ## Origin and CORS
 
@@ -47,23 +47,23 @@ The token is an HMAC-signed JWT using the `SECRET_KEY` environment variable as t
 Room connections with `room_id` are authenticated by the seat token (plus the internal token for rental AI), so they need no PLAYER token.
 Connections with an invalid PLAYER token or seat token are rejected with `401 Unauthorized` before the WebSocket upgrade.
 
-Pass it in either of the following ways.
+Pass it in either of the following ways. `/api/v1/games` is served on the agent port (default 8081), only when `server.web.enable: false`.
 
 ```bash
-curl "http://127.0.0.1:8080/api/v1/games?token=<TOKEN>"
-curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8080/api/v1/games
+curl "http://127.0.0.1:8081/api/v1/games?token=<TOKEN>"
+curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8081/api/v1/games
 ```
 
 If the token is missing or invalid, `401 Unauthorized` is returned.
 
 ## Room API (Web UI)
 
-When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`server.web.host` / `server.web.port`, default 8080) starts and exposes the following room APIs.+Human viewers are identified by an HttpOnly session cookie (`aiwolf_session`), and roles and private exchanges are filtered per session according to their viewing permission.+Mutating endpoints apply a CSRF check using the Origin header. Requests with a body require `Content-Type: application/json` (`; charset=` allowed), otherwise `415`. Bodies are limited to 64 KB; larger ones get `413`.
+When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`server.web.host` / `server.web.port`, default 8080) starts and exposes the following room APIs. Human viewers are identified by an HttpOnly session cookie (`aiwolf_session`), and roles and private exchanges are filtered per session according to their viewing permission. Mutating endpoints apply a CSRF check using the Origin header. Requests with a body require `Content-Type: application/json` (`; charset=` allowed), otherwise `415`. Bodies are limited to 64 KB; larger ones get `413`.
 
 | Endpoint | Description |
 | --- | --- |
 | `GET /api/v1/room-presets` | List of supported player counts, role compositions, and communication modes |
-| `GET /api/v1/rooms?status=active|finished&q=query` | List public rooms. `active` (default) includes waiting, starting, and running rooms; `finished` includes completed and aborted replays. Newest first, up to 50 |
+| `GET /api/v1/rooms?status=active\|finished&q=query` | List public rooms. `active` (default) includes waiting, starting, and running rooms; `finished` includes completed and aborted replays. Newest first, up to 50 |
 | `POST /api/v1/rooms` | Create a room (body: `room_name`, `user_name`, `agent_count`, `mode`, `is_public`, `agent_source`, `rental_agents: [{name, skill}]`; legacy `rental_name` / `rental_skill` remain supported; public by default) |
 | `POST /api/v1/rooms/{id}/join` | Join a room (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`; mode=participate reserves a seat) |
 | `POST /api/v1/rooms/{id}/leave` | Leave while the room is waiting |
@@ -186,8 +186,10 @@ The event name is `broadcast`, and the data is the JSON of a [broadcast packet](
 The most recent packet is delivered immediately upon subscribing, so a late subscriber can still obtain the current state.
 The stream ends when the game finishes. A `heartbeat` event is also sent every 25 seconds.
 
+This example assumes `server.web.enable: false`.
+
 ```bash
-curl -N http://127.0.0.1:8080/api/v1/games/<GAME_ID>/events
+curl -N http://127.0.0.1:8081/api/v1/games/<GAME_ID>/events
 ```
 
 ```text

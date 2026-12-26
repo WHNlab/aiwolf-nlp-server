@@ -131,6 +131,11 @@ The following can be specified in `.env` or in the process environment.
 | `PUBLIC_WS_URL` | Overrides `server.web_socket.public_url` |
 | `WEB_HOST` | Overrides `server.web.host` |
 | `WEB_PORT` | Overrides `server.web.port` |
+| `OPENAI_API_KEY` | API key used by the rental AI (rental is disabled when unset) |
+| `AIWOLF_RENTAL_DAILY_USD` | Daily budget cap in USD for the rental AI (disabled when unset or 0) |
+| `AIWOLF_RENTAL_MATCH_USD` | Per-match budget cap in USD (default: the smaller of the daily cap and 1.0) |
+| `AIWOLF_DATA_DIR` | Where usage data is stored (default `data`) |
+| `AIWOLF_REPLAY_DIR` | Where match replays are stored (default `data/room-replays`) |
 
 `HOST` and `PORT` exist so that the listening address can be changed for container execution without editing the configuration file.
 When they are not set, the values from the configuration file are used.
