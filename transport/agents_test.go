@@ -79,6 +79,7 @@ func TestAgentGame(t *testing.T) {
 			invite := func(owner *room.Session) string {
 				out := send("/api/v1/rooms/"+r.ID+"/agent-invite", "", owner.Token, object{}, 200)
 				require.Equal(t, web.URL, out["base_url"])
+				require.Equal(t, web.URL+"/#/rooms/"+r.ID, out["viewer_url"])
 				require.NotContains(t, out, "seat_token")
 				return out["code"].(string)
 			}
@@ -134,7 +135,9 @@ func TestAgentGame(t *testing.T) {
 					require.NoError(t, err)
 				}
 				in := object{"name": fmt.Sprintf("AI%d", i), "code": invite(owner)}
-				tokens[i] = call("join_game", "", in)["session"].(string)
+				joined := call("join_game", "", in)
+				require.Equal(t, web.URL+"/#/rooms/"+r.ID, joined["viewer_url"])
+				tokens[i] = joined["session"].(string)
 				send("/agent/v1/join", "", "", in, 403)
 			}
 			require.Eventually(t, func() bool { return r.Project(host)["connected"] == tc.count }, 3*time.Second, 10*time.Millisecond)
@@ -148,7 +151,9 @@ func TestAgentGame(t *testing.T) {
 			reissued := send(path+"/agent-invite", "", host.Token, object{"reuse_id": resume["invite_id"]}, 200)
 			require.NotEqual(t, resume["code"], reissued["code"])
 			send("/agent/v1/state", old, "", nil, 401)
-			require.Contains(t, call("get_state", tokens[0], object{}), "history")
+			state := call("get_state", tokens[0], object{})
+			require.Contains(t, state, "history")
+			require.Equal(t, web.URL+"/#/rooms/"+r.ID, state["viewer_url"])
 			deadline := time.Now().Add(15 * time.Second)
 			finished, spoken := 0, 0
 			for finished < tc.count {

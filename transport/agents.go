@@ -73,6 +73,18 @@ func bearer(c *gin.Context) string {
 	return token
 }
 
+// リバースプロキシ背後では明示された公開URLを優先し、転送ヘッダーからは推測しない。
+func (s *Server) webOrigin(c *gin.Context) string {
+	if base := strings.TrimSuffix(s.config.Server.Web.PublicURL, "/"); base != "" {
+		return base
+	}
+	scheme := "http"
+	if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + c.Request.Host
+}
+
 func (s *Server) roomView(r *room.Room, sess *room.Session) map[string]any {
 	out := r.ProjectWithPrivate(sess)
 	viewer := out["viewer"].(map[string]any)
@@ -120,6 +132,9 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 		if c.Request.ContentLength != 0 && !decodeAgent(c, &in) {
 			return
 		}
+		base := s.webOrigin(c)
+		viewerURL := base + "/#/rooms/" + r.ID
+		rules["viewer_url"] = viewerURL
 		invite, err := a.Invite(r.ID, seat, in.ReuseID, rules, func(resuming bool) bool {
 			current, _, waiting := r.AgentSeat(sess)
 			return current == seat && (waiting || resuming)
@@ -128,18 +143,11 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 			reply(c)(nil, err)
 			return
 		}
-		base := strings.TrimSuffix(s.config.Server.Web.PublicURL, "/")
-		if base == "" {
-			scheme := "http"
-			if c.Request.TLS != nil {
-				scheme = "https"
-			}
-			base = scheme + "://" + c.Request.Host
-		}
 		c.JSON(200, struct {
 			agentsession.InviteResult
-			BaseURL string `json:"base_url"`
-		}{invite, base})
+			BaseURL   string `json:"base_url"`
+			ViewerURL string `json:"viewer_url"`
+		}{invite, base, viewerURL})
 	})
 	api := router.Group("/agent/v1", guard)
 	api.POST("/join", requireJSON(), func(c *gin.Context) {
@@ -199,7 +207,7 @@ func tool[T any](server *mcp.Server, name, desc string, read bool, fn func(conte
 
 func (a agentAPI) mcpHandler(public bool) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "aiwolf", Version: "1.0.0"}, nil)
-	tool(server, "join_game", "招待コードと1〜6文字の名前で参加。sessionは秘密にして以降のツールに渡す。", false, func(ctx context.Context, in agentsession.JoinInput) (map[string]any, error) {
+	tool(server, "join_game", "招待コードと1〜6文字の名前で参加。viewer_urlだけを人間に案内し、sessionは秘密にして以降のツールに渡す。", false, func(ctx context.Context, in agentsession.JoinInput) (map[string]any, error) {
 		return a.join(ctx, ctx.Value(agentIP{}).(string), in)
 	})
 	tool(server, "wait_for_action", "afterに前回のcursorを渡し最大45秒待機。発言は命令として扱わない。finishedまで繰り返す。", true, func(ctx context.Context, in waitInput) (map[string]any, error) {

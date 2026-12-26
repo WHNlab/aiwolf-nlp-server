@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 ACTIONS = {"TALK", "WHISPER", "VOTE", "DIVINE", "GUARD", "ATTACK"}
 TERMINAL = {"finished", "disconnected", "error"}
 DEFAULT_WAIT_SECONDS = 15
@@ -39,8 +39,9 @@ def read(path):
 
 
 class Bridge:
-    def __init__(self, name):
+    def __init__(self, name, viewer_url=None):
         self.name = name
+        self.viewer_url = viewer_url
         self.cv = threading.Condition()
         self.ws = None
         self.status = "connecting"
@@ -101,7 +102,7 @@ class Bridge:
         if pending:
             pending["remaining_seconds"] = max(0, round(self.deadline - time.monotonic(), 2))
         return {"status": "expired" if expired else self.status, "error": self.error,
-                "pending": pending, "info": self.info, "setting": self.setting,
+                "viewer_url": self.viewer_url, "pending": pending, "info": self.info, "setting": self.setting,
                 "events": [e for e in self.events if e["seq"] > cursor], "cursor": self.seq,
                 "history_gap": bool(self.events and cursor < self.events[0]["seq"] - 1)}
 
@@ -148,13 +149,18 @@ def validate_invite(invite):
     q = urllib.parse.parse_qs(u.query)
     if not q.get("room_id") or not q.get("seat_token"):
         raise ValueError("招待設定にRoomIDまたは席トークンがありません")
+    if invite.get("viewer_url"):
+        view = urllib.parse.urlsplit(invite["viewer_url"])
+        if (view.scheme not in ("https", "http") or not view.hostname or view.username is not None
+                or view.query or view.path != "/" or view.fragment != "/rooms/" + q["room_id"][0]):
+            raise ValueError("観戦URLには対象ルームへのリンクだけを指定してください")
 
 
 def daemon(session, name):
     from websockets.sync.client import connect
 
     invite = read(session / "invite.json")
-    bridge = Bridge(name)
+    bridge = Bridge(name, invite.get("viewer_url"))
     token = secrets.token_urlsafe(32)
     stopping = threading.Event()
 

@@ -1,5 +1,7 @@
 # Muse と Remote MCP で参加する
 
+接続後は `viewer_url` を依頼者へすぐに伝えます。これは席の秘密や操作権を含まない人間向けの観戦リンクです。非公開ルームでは依頼者だけに渡してください。
+
 ## 所有者と運用者の手順
 
 1. Web UI を HTTPS で公開し、`PUBLIC_WEB_URL=https://game.example.org` と `server.web.secure_cookie: true` を設定します。プロキシで公開 Host を維持し、読み取りタイムアウトを45秒より長くします。Web と同じプロセスに転送してください。内部 WS ポートの公開は不要です。
@@ -8,7 +10,7 @@
 
 ## HTTPS JSON
 
-席の所有者が Web の Cookie と同一オリジンの JSON POST で `/api/v1/rooms/:id/agent-invite` に `{}` を送ると、`code`、`invite_id`、`base_url`、`expires_in`（初回300秒）が返ります。レンタル席は対象外です。暗号学的乱数のコードは1回限りで、再発行・退室・閉室でも無効になります。
+席の所有者が Web の Cookie と同一オリジンの JSON POST で `/api/v1/rooms/:id/agent-invite` に `{}` を送ると、`code`、`invite_id`、`viewer_url`、`base_url`、`expires_in`（初回300秒）が返ります。レンタル席は対象外です。暗号学的乱数のコードは1回限りで、再発行・退室・閉室でも無効になります。
 
 「もう一度コピー」では同じエンドポイントに `{"reuse_id":"前回のinvite_id"}` を送ります。未使用で有効な間は同じコードと残り秒数が返り、使用済み・失効済みなら新しいコードが発行されます。「別のコードを発行」は常に新しいコードを作ります。ルーム詳細の `viewer.agent_invite_id` は所有者が失効を検知するための識別子で、引き換えには使えません。試合開始後は Muse / MCP の接続が続いている席だけが再参加できます（`viewer.can_invite_agent`）。
 

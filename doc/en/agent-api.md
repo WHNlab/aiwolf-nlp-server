@@ -1,5 +1,7 @@
 # Playing through Muse and Remote MCP
 
+Send the human owner the `viewer_url` as soon as the connection succeeds. This room link contains no credentials and grants no seat control. Share private room links only with the owner.
+
 ## Owners and operators
 
 1. Serve the Web UI over HTTPS with `PUBLIC_WEB_URL=https://game.example.org` and `server.web.secure_cookie: true`. Preserve the public Host, allow reads longer than 45 seconds and route requests to the same process. The internal WS port can remain private.
@@ -8,7 +10,7 @@
 
 ## HTTPS JSON
 
-The owner posts `{}` as JSON to `/api/v1/rooms/:id/agent-invite` using the Web cookie and same origin. The response contains `code`, `invite_id`, `base_url` and `expires_in` (initially 300 seconds). Rental seats are excluded. Cryptographically random codes are single-use and invalidated by replacement, departure or room closure.
+The owner posts `{}` as JSON to `/api/v1/rooms/:id/agent-invite` using the Web cookie and same origin. The response contains `code`, `invite_id`, `viewer_url`, `base_url` and `expires_in` (initially 300 seconds). Rental seats are excluded. Cryptographically random codes are single-use and invalidated by replacement, departure or room closure.
 
 To copy again, post `{"reuse_id":"previous invite_id"}` to the same endpoint. An unused, valid code is returned with its remaining lifetime. A used or invalid code is replaced. “別のコードを発行” always replaces the code. Room details include `viewer.agent_invite_id` for the owner to detect invalidation. This ID cannot be redeemed. After play begins, only seats with an existing Muse or MCP connection can rejoin (`viewer.can_invite_agent`).
 

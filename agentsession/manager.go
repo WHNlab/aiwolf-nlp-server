@@ -152,6 +152,7 @@ func (m *Manager) Join(ctx context.Context, in JoinInput) (map[string]any, error
 	}
 	delete(m.sessions, s.token)
 	s.token = rand.Text()
+	s.viewerURL, _ = i.rules["viewer_url"].(string)
 	m.sessions[s.token] = s
 	s.signal()
 	out := s.snapshot(0, true)

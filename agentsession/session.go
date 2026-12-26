@@ -45,6 +45,7 @@ type SeatSession struct {
 	mu              sync.Mutex
 	conn            *websocket.Conn
 	name, token     string
+	viewerURL       string
 	changed         chan struct{}
 	ended, finished bool
 	info, setting   map[string]any
@@ -174,6 +175,9 @@ func (s *SeatSession) receive(p packet) bool {
 // 受信済みパケットは変更せず、更新されるコンテナだけを複製してロック外でJSON化する。
 func (s *SeatSession) snapshot(after int, state bool) map[string]any {
 	out := map[string]any{"cursor": s.cursor, "info": s.info, "setting": s.setting, "finished": s.finished, "pending": nil}
+	if s.viewerURL != "" {
+		out["viewer_url"] = s.viewerURL
+	}
 	start := s.cursor - len(s.events)
 	if state {
 		out["history"] = maps.Clone(s.history)

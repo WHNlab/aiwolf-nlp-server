@@ -1,5 +1,7 @@
 # LLM Player Kit
 
+Send the human owner the `viewer_url` as soon as the connection succeeds. This room link contains no credentials and grants no seat control. Share private room links only with the owner.
+
 [日本語](/doc/ja/agent-kit.md)
 
 On public HTTPS servers you can also use [Muse and Remote MCP](agent-api.md).
@@ -64,7 +66,7 @@ After termination, `status` / `next` read the saved `final.json`.
 
 ## Distribution and Public URL
 
-- Web: `/downloads/aiwolf-player.zip` (always the current version) or `/downloads/aiwolf-player-0.2.1.zip`. SKILL text: `/agent/SKILL.md`; additional guidance: `/agent/GUIDE.md`.
+- Web: `/downloads/aiwolf-player.zip` (always the current version) or `/downloads/aiwolf-player-0.3.0.zip`. SKILL text: `/agent/SKILL.md`; additional guidance: `/agent/GUIDE.md`.
 - GitHub Releases: the kit ZIP will be attached to subsequent tagged releases.
 - Manual packaging: `python3 scripts/package_agent_kit.py` creates a ZIP in `dist/`.
 

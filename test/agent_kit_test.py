@@ -172,7 +172,10 @@ class RealServerTests(unittest.TestCase):
                     if i: api(i, path + "/join", {"name": "所有者%d" % i, "mode": "participate"})
                     invite = work / ("invite%d.json" % i)
                     invite.write_text(json.dumps(api(i, path + "/invite")))
-                    self.assertEqual(cli(i, "connect", "--invite-file", str(invite), "--name", "CLI%d" % i)["status"], "waiting")
+                    connected = cli(i, "connect", "--invite-file", str(invite), "--name", "CLI%d" % i)
+                    self.assertEqual(connected["status"], "waiting")
+                    self.assertEqual(connected["viewer_url"], f"http://127.0.0.1:{web_port}/#/{path}")
+                    self.assertNotIn("seat_token", json.dumps(connected))
                 end = time.monotonic() + 5
                 while api(0, path)["connected"] != 5 and time.monotonic() < end: time.sleep(.05)
                 api(0, path + "/start", {})

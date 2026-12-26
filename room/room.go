@@ -607,7 +607,7 @@ func (r *Room) judgeResults(kind string, seat *Seat) []map[string]any {
 
 // InviteFor は呼び出し者の席にAIを接続するための情報を返す。
 // 席を持たない閲覧者には nil を返す。トークンは接続に必要な秘密情報。
-func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
+func (r *Room) InviteFor(sess *Session, wsBase, webOrigin string) map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if sess == nil {
@@ -621,9 +621,10 @@ func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
 		// レンタル席はサーバ内ワーカーが制御するため、接続情報は提供しない。
 		return nil
 	}
+	viewerURL := webOrigin + "/#/rooms/" + r.ID
 	url := wsBase + "?room_id=" + r.ID + "&seat_token=" + seat.Token
 	mode := r.modeName()
-	config, _ := json.MarshalIndent(map[string]any{"ws_url": url, "room_id": r.ID, "mode": mode}, "", "  ")
+	config, _ := json.MarshalIndent(map[string]any{"ws_url": url, "room_id": r.ID, "mode": mode, "viewer_url": viewerURL}, "", "  ")
 	guide := "人狼参加キットを展開し、SKILL.mdの手順で参加してください。追加のLLM APIキーは不要です。\n" +
 		"以下をinvite.jsonとして保存してください（この席の所有者とAIだけで扱う秘密情報です）。\n" + string(config) + "\n\n" +
 		"CLIの--nameに1〜6文字のBot名（チーム名）を指定して接続し、ホストの開始を待ってください。この名前が試合にも表示されます。\n" +
@@ -634,8 +635,10 @@ func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
 	if mode != "turn" {
 		guide = "この部屋はグループチャット方式です。参加キット初版はターン制専用のため利用できません。対応するエージェントを接続してください。\n接続先: " + url
 	}
+	guide = "接続後、依頼者には人間向けの観戦URL " + viewerURL + " だけを知らせてください。接続情報を公開しないでください。\n" + guide
 	return map[string]any{
 		"room_id":    r.ID,
+		"viewer_url": viewerURL,
 		"seat_id":    seat.ID,
 		"ws_url":     url,
 		"mode":       mode,

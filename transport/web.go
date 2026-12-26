@@ -530,7 +530,7 @@ func (s *Server) handleAgentInvite(c *gin.Context) {
 		u := url.URL{Host: c.Request.Host}
 		base = wsScheme + "://" + net.JoinHostPort(u.Hostname(), strconv.Itoa(s.config.Server.WebSocket.Port)) + "/ws"
 	}
-	invite := r.InviteFor(sess, base)
+	invite := r.InviteFor(sess, base, s.webOrigin(c))
 	if invite == nil {
 		jsonError(c, room.ErrSeatNotClaimable)
 		return

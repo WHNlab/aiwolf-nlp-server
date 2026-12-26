@@ -285,7 +285,7 @@ func TestRoomDropsSilentAgentAfterName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := dial(t, r.InviteFor(host, url)["ws_url"].(string), nil)
+	client := dial(t, r.InviteFor(host, url, "http://localhost")["ws_url"].(string), nil)
 	readName(t, client)
 	if err := client.WriteMessage(websocket.TextMessage, []byte("Muse")); err != nil {
 		t.Fatal(err)
@@ -352,7 +352,7 @@ func TestRoomConnectionWithAuthentication(t *testing.T) {
 	if _, err := s.roomManager.Join(r, guest, "友達", "participate", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	invite := r.InviteFor(guest, url)["ws_url"].(string)
+	invite := r.InviteFor(guest, url, "http://localhost")["ws_url"].(string)
 	rentalURL := url + "?room_id=" + r.ID + "&seat_token=" + driver.seat.Token
 
 	expectRejected(t, url+"?room_id="+r.ID, nil)
@@ -475,7 +475,7 @@ func TestShutdownWaitsForGames(t *testing.T) {
 		sessions = append(sessions, sess)
 	}
 	for i, sess := range sessions {
-		go playAgent(dial(t, r.InviteFor(sess, wsURL)["ws_url"].(string), nil), "r"+strconv.Itoa(i), roomTalk, release)
+		go playAgent(dial(t, r.InviteFor(sess, wsURL, "http://localhost")["ws_url"].(string), nil), "r"+strconv.Itoa(i), roomTalk, release)
 	}
 	waitConnected(t, r, host, 5)
 	if err := s.roomManager.Start(r, host); err != nil {

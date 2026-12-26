@@ -147,11 +147,12 @@ test('紙・選択カード・補足・警告の文字のコントラスト', as
 });
 
 test('Muse用の案内は全APIの絶対URLを示し、試合中に復帰できない席では発行しない', () => {
-  const guide = museGuide({base_url:'https://game.example.org',code:'ABCDE-FGHIJ'});
+  const guide = museGuide({base_url:'https://game.example.org',viewer_url:'https://game.example.org/#/rooms/ROOM',code:'ABCDE-FGHIJ'});
   for (const path of ['join','wait?after=N&wait=30','act','state']) {
     assert.ok(guide.includes('https://game.example.org/agent/v1/' + path));
   }
   assert.ok(guide.includes('https://game.example.org/mcp'));
+  assert.ok(guide.includes('https://game.example.org/#/rooms/ROOM'));
   assert.equal(guide.split('ABCDE-FGHIJ').length, 2);
   const data = {viewer:{can_invite_agent:true},seats:[{is_mine:true,source:'external',connected:true}]};
   assert.match(museHtml(data),/btn-muse/);
