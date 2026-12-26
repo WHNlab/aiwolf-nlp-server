@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { todo, seatStatus, receipt } from '../static/lobby.js';
+import { quickPayload, showPresets } from '../static/home.js';
+import { remaining } from '../static/muse.js';
+import { soundEngine, cues } from '../static/sound.js';
+import { outcome, newerCount, replayFrame, scenes } from '../static/replay.js';
+import { rightPanelHtml } from '../static/owner.js';
+import { escapeHtml } from '../static/common.js';
+import { notice, resultHtml } from '../static/effects.js';
+
+test('全モジュールをDOMなしで読み込め、相対参照の版は共通', async () => {
+  const root = new URL('../static/', import.meta.url);
+  const files = await readdir(root);
+  for (const file of files.filter(f => f.endsWith('.js'))) {
+    const url = new URL(file,root);
+    const source = await readFile(url,'utf8');
+    for (const [,path] of source.matchAll(/(?:from\s*|import\s*\(?\s*)['"](\.[^'"]+)['"]/g)) {
+      assert.match(path,/^\.\/[^?]+\.js\?v=__ASSET_VERSION__$/);
+      assert.ok(files.includes(path.slice(2).split('?')[0]));
+    }
+    await import(url.href + '?v=__ASSET_VERSION__');
+  }
+});
+
+test('やることは失敗・本人の接続・空席・他人・開始の順', () => {
+  const mine = {is_mine:true,rental_state:'failed'};
+  const room = {seats:[mine,{}],viewer:{},open_seats:1};
+  assert.match(todo(room),/再試行/);
+  mine.rental_state = 'preparing';
+  assert.match(todo(room),/自分/);
+  mine.connected = true;
+  assert.match(todo(room),/招待/);
+  room.open_seats = 0;
+  assert.match(todo(room),/ほか/);
+  room.seats[1].connected = true;
+  assert.match(todo(room),/部屋主/);
+  room.viewer = {is_host:true,can_start:true};
+  assert.match(todo(room),/開始しましょう/);
+  assert.equal(new Set([{}, {user_name:'a'}, {connected:true}, mine, {rental_state:'failed'}].map(seatStatus)).size,5);
+});
+
+test('受付順で通信への同梱を判定し、期限は秒単位で切り上げる', () => {
+  const a = {sent:2,delivered:1};
+  assert.equal(receipt(1,a),'AIへの通信に同梱済み');
+  assert.equal(receipt(2,a),'受付済み');
+  assert.equal(receipt(3,a),'受付状況を確認中');
+  assert.deepEqual([0,999,1000,1001].map(t => remaining(1000,t)),[1,1,0,0]);
+});
+
+test('クイック参加は人数不問、作成の既定はサーバ指定の人数', () => {
+  assert.deepEqual(quickPayload(' あ '), {name:'あ',agent_source:'external',rental_name:'',rental_skill:'',agent_count:0});
+  assert.equal(quickPayload('あ','rental').agent_source,'rental');
+  const cards = {};
+  showPresets([{agent_count:5},{agent_count:7,is_default:true,roles:{SEER:1}}],{cards,retry:{},submit:{}});
+  assert.match(cards.innerHTML,/value="7" checked/);
+  assert.match(cards.innerHTML,/占い師1/);
+});
+
+test('音は操作後のみ。設定保存・非表示・非対応・保存拒否', () => {
+  let plays = 0;
+  const host = {document:{},localStorage:{getItem(){return this.value},setItem(k,v){this.value=v}},
+    AudioContext:class {
+      state = 'running';
+      currentTime = 0;
+      createOscillator(){return {frequency:{},connect(){},start(){plays++},stop(){}}}
+      createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}}}
+    }};
+  const audio = soundEngine(host);
+  audio.play('seat');
+  audio.unlock();
+  audio.play('seat');
+  audio.toggle();
+  audio.play('seat');
+  assert.equal(soundEngine(host).muted,true);
+  audio.toggle();
+  host.document.hidden = true;
+  audio.play('seat');
+  assert.equal(plays,1);
+  const blocked = soundEngine({get localStorage(){throw Error()}});
+  blocked.toggle();
+  blocked.unlock();
+  blocked.play('finish');
+});
+
+test('新着だけ鳴らし、初回・追いつき・発言・既読は無音', () => {
+  const events = ['talk','execute','attack'].map((type,i)=>({type,seq:i+1}));
+  const before = {status:'running'}, after = {status:'finished'};
+  assert.deepEqual(cues(events,0,null,after,false),[]);
+  assert.deepEqual(cues(events,0,before,after,true),[]);
+  assert.deepEqual(cues(events,0,before,after,false),['execute','attack','finish']);
+  assert.deepEqual(cues(events,3,after,after,false),[]);
+  assert.deepEqual(cues(events,2,before,before,false),['attack']);
+});
+
+const room = {status:'finished',win_side:'WEREWOLF',viewer:{view_mode:'omniscient'},day:1,
+  seats:[{agent_idx:1,is_mine:true,role:'VILLAGER',alive:false}],
+  private_agent:{role:'VILLAGER',alive:false,knowledge:{},god_roles:[{name:'<狼>',role:'WEREWOLF'}]}};
+
+test('推理中の限定情報は非表示。朝刊・ジャンプ先も護衛対象を伏せる', () => {
+  const events = ['day','talk','whisper','vote','execute','divine_result','medium_result','guard','attack_vote','attack','owner_note','game_end']
+    .map((type,i)=>({seq:i+1,day:1,type,to_idx:1,guarded:type==='attack',text:'非公開情報'}));
+  const frame = replayFrame(room,events,11,false);
+  assert.deepEqual(frame.events.map(e=>e.type),['day','talk','execute','attack']);
+  assert.equal(frame.events.at(-1).to_idx,undefined);
+  assert.doesNotMatch(notice(events[9],()=> '対象'),/対象|護衛/);
+  assert.equal(frame.room.private_agent,null);
+  assert.equal(frame.room.seats[0].role,'');
+  assert.equal(frame.room.win_side,undefined);
+  assert.equal(replayFrame(room,events,0,true).room.seats[0].role,'VILLAGER');
+  assert.equal(replayFrame(room,events,0,true).room.seats[0].alive,true);
+  assert.equal(replayFrame(room,events,3,true).events.length,3);
+  assert.equal(replayFrame(room,events,12,false).room,room);
+  assert.deepEqual(scenes(events),[['1日目 · 朝',1],['1日目 · 夜',3],['1日目 · 投票・追放',4],['決着',12]]);
+  assert.equal(newerCount([...events,{type:'talk',seq:13}],events[1]),1);
+});
+
+test('死亡した村人に仲間を表示せず、全役職と仲間を区別しHTMLをエスケープ', () => {
+  const panel = rightPanelHtml(room);
+  assert.doesNotMatch(panel,/人狼の仲間|<狼>/);
+  assert.match(panel,/神視点・全役職.*&lt;狼&gt;/);
+  assert.match(rightPanelHtml({...room,private_agent:{role:'WEREWOLF',knowledge:{allies:['相棒']}}}),/人狼の仲間: 相棒/);
+  assert.equal(escapeHtml(`<>&"'`),'&lt;&gt;&amp;&quot;&#39;');
+});
+
+test('狂人の勝敗と中断を区別', () => {
+  assert.equal(outcome(room,'POSSESSED'),'勝利');
+  assert.equal(outcome(room,'VILLAGER'),'敗北');
+  assert.match(resultHtml(room),/人狼陣営の勝利.*|村人 · 敗北/);
+  assert.doesNotMatch(resultHtml({...room,status:'aborted'}),/勝利|敗北/);
+});
+
+test('紙・選択カード・補足・警告の文字のコントラスト', async () => {
+  const css = await readFile(new URL('../static/style.css',import.meta.url),'utf8');
+  const colors = Object.fromEntries([...css.matchAll(/--([\w-]+):\s*#([\da-f]{6})/g)].map(([,key,v])=>[key,v]));
+  const match = await readFile(new URL('../static/match.css', import.meta.url),'utf8');
+  colors.matchMuted = match.match(/--ink-muted: #([\da-f]{6})/)[1];
+  const luminance = key => colors[key].match(/../g).map(c=>parseInt(c,16)/255)
+    .map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);
+  for (const bg of ['mint','paper','canvas','paper-inset','purple','yellow','pink','blue']) {
+    for (const fg of ['ink','ink-muted','matchMuted','mint-ink',...(bg==='pink'?['danger-ink']:[])]) {
+      assert.ok((luminance(bg)+.05)/(luminance(fg)+.05)>=4.5,fg+' / '+bg);
+    }
+  }
+});
