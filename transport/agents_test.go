@@ -29,6 +29,11 @@ func TestAgentGame(t *testing.T) {
 			cfg, err := model.LoadFromPath("../config/" + tc.config + ".yml")
 			require.NoError(t, err)
 			t.Setenv("AIWOLF_DATA_DIR", t.TempDir())
+			t.Setenv("AIWOLF_REPLAY_DIR", t.TempDir())
+			t.Setenv("OPENAI_API_KEY", "")
+			cfg.JSONLogger.OutputDir = t.TempDir()
+			cfg.GameLogger.OutputDir = t.TempDir()
+			cfg.RealtimeBroadcaster.OutputDir = t.TempDir()
 			cfg.Server.Timeout.Action = 5 * time.Second
 			cfg.Server.Web.PublicURL = ""
 			cfg.Server.WebSocket.Host = "127.0.0.1"

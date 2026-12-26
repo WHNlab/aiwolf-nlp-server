@@ -251,11 +251,35 @@ func TestNameDeadlineReleased(t *testing.T) {
 	expectPong(t, conn)
 }
 
+// 他のテストの接続には影響を与えず、このサーバのPong期限だけ短縮する。
+type shortPongListener struct{ net.Listener }
+type shortPongConn struct{ net.Conn }
+
+func (l shortPongListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return shortPongConn{c}, nil
+}
+
+func (c shortPongConn) SetReadDeadline(deadline time.Time) error {
+	if time.Until(deadline) > model.PongTimeout/2 {
+		deadline = time.Now().Add(300 * time.Millisecond)
+	}
+	return c.Conn.SetReadDeadline(deadline)
+}
+
 func TestRoomDropsSilentAgentAfterName(t *testing.T) {
-	oldPing, oldPong := model.PingInterval, model.PongTimeout
-	model.PingInterval, model.PongTimeout = 30*time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { model.PingInterval, model.PongTimeout = oldPing, oldPong })
-	s, url := newTestServer(t, testConfig(t, true, false))
+	s, err := NewServer(testConfig(t, true, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewUnstartedServer(s.buildRouter())
+	ts.Listener = shortPongListener{ts.Listener}
+	ts.Start()
+	defer ts.Close()
+	url := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 	host, _ := s.roomManager.GetOrCreateSession("")
 	r, err := s.roomManager.CreateRoom(host, room.CreateParams{UserName: "主", AgentCount: 5})
 	if err != nil {
