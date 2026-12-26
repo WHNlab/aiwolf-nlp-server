@@ -2,6 +2,7 @@ package test
 
 import (
 	"io"
+	"log/slog"
 	"math/rand"
 	"net"
 	"net/url"
@@ -28,7 +29,9 @@ func launchAsyncServer(t *testing.T, config *model.Config) url.URL {
 		if err != nil {
 			return
 		}
-		server.Run()
+		if err := server.Run(); err != nil {
+			slog.Error("テストサーバが異常終了しました", "error", err)
+		}
 	}()
 	t.Parallel()
 	return url.URL{Scheme: "ws", Host: config.Server.WebSocket.Host + ":" + strconv.Itoa(config.Server.WebSocket.Port), Path: "/ws"}

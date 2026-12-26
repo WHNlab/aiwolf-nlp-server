@@ -464,6 +464,7 @@ func TestShutdownWaitsForGames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: otherHost.Token})
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {

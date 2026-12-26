@@ -21,6 +21,10 @@ When they are not set, the values from the configuration file are used.
 
 ## server (Server Settings)
 
+- `allowed_origins`: Origins other than the same host that may connect and read from a browser (`scheme://host[:port]`; `*` is not allowed). Empty by default. See [About the REST API](/doc/en/api.md).
+
+If a port cannot be bound, or one listener stops while running, the server waits for games in progress and exits with a non-zero status.
+
 ### web_socket (WebSocket Settings)
 
 - `host`: The hostname of the WebSocket server.
@@ -36,6 +40,7 @@ An HTTP server that lets humans create rooms, watch games, and advise their own 
 - `enable`: Whether to enable the Web UI. The distributed configurations set this to `true`.
 - `host`: The hostname of the Web UI server. Operate it the same way as `web_socket.host`.
 - `port`: The port number of the Web UI server (the default is 8080).
+- `secure_cookie`: Whether to always mark the session cookie `Secure` (default `false`). Set it to `true` in production served over HTTPS behind a TLS terminator such as a reverse proxy. With `true`, browsers will not keep the cookie over plain HTTP, so seat operations fail. `X-Forwarded-Proto` is not consulted.
 
 When the Web UI is enabled, the `/api/v1/games` endpoints on the agent WebSocket server are not published.
 Use the room APIs on the web side (`GET /api/v1/rooms/...`) to watch games.

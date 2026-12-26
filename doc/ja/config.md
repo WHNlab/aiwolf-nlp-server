@@ -21,6 +21,10 @@
 
 ## server (サーバ設定)
 
+- `allowed_origins`: 同一ホスト以外でブラウザからの接続と読み取りを許す Origin の一覧（`scheme://host[:port]`。`*` は指定できません）。既定は空。詳細は [REST API について](/doc/ja/api.md) を参照してください。
+
+待受ポートを確保できない場合や、稼働中に一方の待受が停止した場合は、進行中のゲームの終了を待って0以外の終了コードで終了します。
+
 ### web_socket (WebSocketの設定)
 
 - `host`: WebSocketサーバのホスト名
@@ -36,6 +40,7 @@
 - `enable`: Web UIを有効にするかどうか。配布設定では `true`。
 - `host`: Web UIサーバのホスト名。`web_socket.host` と同じ運用にしてください。
 - `port`: Web UIサーバのポート番号（既定は 8080）
+- `secure_cookie`: セッションCookieに常に `Secure` を付けるかどうか（既定は `false`）。TLS終端（リバースプロキシなど）の背後でHTTPS公開する本番環境では `true` にしてください。`true` のまま平文HTTPで開くとブラウザがCookieを保存せず、席の操作ができません。`X-Forwarded-Proto` は参照しません。
 
 Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/games` 系エンドポイントは公開されません。
 観戦にはWeb側のルームAPI（`GET /api/v1/rooms/...`）を使います。

@@ -5,7 +5,19 @@
 エージェント用の WebSocket (`/ws`) に加えて、サーバの死活監視とゲームの観戦のための読み取り専用 HTTP API を提供します。\
 ゲームの開始・停止や設定の投入といった更新系のエンドポイントはありません。
 
-すべてのレスポンスに `Access-Control-Allow-Origin: *` が付与されます。
+## Origin と CORS
+
+ブラウザからの接続は `Origin` ヘッダで制限します。次のいずれかであれば受け付けます（AI用・Web の両ポート共通）。
+
+- `Origin` がない（ブラウザ以外のクライアント）
+- `Origin` のホストとポートがリクエストの `Host` と一致する（Python の `websocket-client` は既定でこの形の `Origin` を送ります）
+- `server.allowed_origins` に載っている
+
+それ以外の `Origin` では、`/ws` への接続とルーム API の更新系エンドポイントを `403` で拒否します。`Access-Control-Allow-Origin` は `server.allowed_origins` に載る `Origin` にだけ、`Vary: Origin` とともに返します。`Access-Control-Allow-Credentials` は返さないため、別オリジンから Cookie 付きの読み取りはできません。
+
+別オリジンの外部ビューアから `/realtime`・`/tts`・API を読む場合は、その Origin（例: `https://viewer.example.com`）を `server.allowed_origins` に指定してください。
+
+リバースプロキシが `Host` を書き換えると同一ホストと判定できません。nginx では `proxy_set_header Host $http_host;` を指定するか、公開 Origin を `server.allowed_origins` に追加してください。
 
 ## エンドポイント一覧
 
@@ -46,7 +58,7 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8080/api/v1/games
 
 ## ルーム API (Web UI)
 
-`server.web.enable` が `true` の場合、Web UI 用の HTTP サーバ (`server.web.host` / `server.web.port`, 既定 8080) が別ポートで起動し、以下のルーム API を公開します。+人間の閲覧者は HttpOnly Cookie (`aiwolf_session`) のセッションで識別され、役職や個別のやり取りはセッションごとの閲覧権限でフィルタされます。+更新系のエンドポイントは Origin ヘッダによる簡易 CSRF 対策を行います。
+`server.web.enable` が `true` の場合、Web UI 用の HTTP サーバ (`server.web.host` / `server.web.port`, 既定 8080) が別ポートで起動し、以下のルーム API を公開します。+人間の閲覧者は HttpOnly Cookie (`aiwolf_session`) のセッションで識別され、役職や個別のやり取りはセッションごとの閲覧権限でフィルタされます。+更新系のエンドポイントは Origin ヘッダによる CSRF 対策を行います。ボディを送る場合は `Content-Type: application/json`（`; charset=` 付き可）が必要で、それ以外は `415` です。ボディは64KBまでで、超えると `413` です。
 
 | エンドポイント | 説明 |
 | --- | --- |

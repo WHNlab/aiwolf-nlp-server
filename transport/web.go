@@ -22,18 +22,7 @@ const sessionCookieName = "aiwolf_session"
 // AI用の /ws はここに置かず、web_socket ポート側のルータだけが持つ。
 func (s *Server) buildWebRouter() *gin.Engine {
 	router := gin.New()
-	router.Use(gin.Recovery())
-	router.Use(func(c *gin.Context) {
-		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE")
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
-		}
-		c.Next()
-	})
+	router.Use(recovery(), s.cors(), limitBody(maxWebBodySize))
 
 	staticFS, err := fs.Sub(web.Static, "static")
 	if err == nil {
@@ -78,15 +67,15 @@ func (s *Server) buildWebRouter() *gin.Engine {
 	rooms := api.Group("/rooms")
 	rooms.GET("", s.handleListRooms)
 	createLimit := newIPRateLimiter(createRoomLimit, createRoomWindow)
-	rooms.POST("", createLimit.middleware(), s.handleCreateRoom)
-	rooms.POST("/:id/join", s.checkOrigin(), s.handleJoinRoom)
-	rooms.POST("/:id/leave", s.checkOrigin(), s.handleLeaveRoom)
-	rooms.POST("/:id/close", s.checkOrigin(), s.handleCloseRoom)
-	rooms.POST("/:id/start", s.checkOrigin(), s.handleStartRoom)
-	rooms.POST("/:id/claim", s.checkOrigin(), s.handleClaimSeat)
-	rooms.PUT("/:id/rental", s.checkOrigin(), s.handleUpdateRental)
-	rooms.PUT("/:id/rentals/:seat_id", s.checkOrigin(), s.handleUpdateRental)
-	rooms.POST("/:id/consultations", s.checkOrigin(), s.handleSendAdvice)
+	rooms.POST("", s.checkOrigin(), requireJSON(), createLimit.middleware(), s.handleCreateRoom)
+	rooms.POST("/:id/join", s.checkOrigin(), requireJSON(), s.handleJoinRoom)
+	rooms.POST("/:id/leave", s.checkOrigin(), requireJSON(), s.handleLeaveRoom)
+	rooms.POST("/:id/close", s.checkOrigin(), requireJSON(), s.handleCloseRoom)
+	rooms.POST("/:id/start", s.checkOrigin(), requireJSON(), s.handleStartRoom)
+	rooms.POST("/:id/claim", s.checkOrigin(), requireJSON(), s.handleClaimSeat)
+	rooms.PUT("/:id/rental", s.checkOrigin(), requireJSON(), s.handleUpdateRental)
+	rooms.PUT("/:id/rentals/:seat_id", s.checkOrigin(), requireJSON(), s.handleUpdateRental)
+	rooms.POST("/:id/consultations", s.checkOrigin(), requireJSON(), s.handleSendAdvice)
 	rooms.GET("/:id/consultations", s.handleListConsultations)
 	rooms.GET("/:id/invite", s.handleAgentInvite)
 	rooms.GET("/:id", s.handleGetRoom)
@@ -176,18 +165,10 @@ func (s *Server) serveStatic(c *gin.Context, fsys fs.FS, path string) {
 	}
 }
 
-// checkOrigin は同一オリジン確認を行う。Webの更新APIだけに適用する。
+// checkOrigin は同一オリジンか許可リストの確認を行う。Webの更新APIだけに適用する。
 func (s *Server) checkOrigin() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		origin := c.GetHeader("Origin")
-		if origin == "" {
-			c.Next()
-			return
-		}
-		// OriginのauthorityとリクエストHostが一致することだけを認める。
-		// 部分一致だと evil.example.com:8080 のような別オリジンを通してしまう。
-		u, err := url.Parse(origin)
-		if err != nil || !strings.EqualFold(u.Host, c.Request.Host) {
+		if !s.originAllowed(c.Request) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "origin mismatch"})
 			return
 		}
@@ -211,7 +192,8 @@ func (s *Server) session(c *gin.Context) (*room.Session, bool) {
 }
 
 func (s *Server) setSessionCookie(c *gin.Context, sess *room.Session) {
-	secure := c.Request.TLS != nil
+	// TLS終端の背後は設定で指定する。X-Forwarded-Proto は偽装できるため参照しない。
+	secure := c.Request.TLS != nil || s.config.Server.Web.SecureCookie
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    sess.Token,

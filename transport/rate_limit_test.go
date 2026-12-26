@@ -22,6 +22,7 @@ func TestCreateRoomRateLimitIgnoresForwardedFor(t *testing.T) {
 	create := func(remote, forwarded string) int {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/rooms", strings.NewReader(`{"user_name":"主催者","agent_count":5}`))
 		req.RemoteAddr = remote
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Forwarded-For", forwarded)
 		out := httptest.NewRecorder()
 		router.ServeHTTP(out, req)
