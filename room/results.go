@@ -37,3 +37,14 @@ func (m *Manager) HasActiveSeatOrHost(sess *Session) bool {
 	}
 	return false
 }
+
+// 復旧コードを消費した直後に同じファイルを読み直すと、一時障害で新しいコードを渡せなくなる。
+func (m *Manager) RestorePlayer(code string) (*Session, string, error) {
+	token, replacement, err := m.Players.Restore(code)
+	if err != nil {
+		return nil, "", err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.newSessionLocked(token), replacement, nil
+}

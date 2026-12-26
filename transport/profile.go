@@ -27,6 +27,15 @@ func profileError(c *gin.Context, err error) {
 	c.JSON(http.StatusServiceUnavailable, gin.H{"error": "戦績を読み書きできません。しばらくしてからお試しください"})
 }
 
+// 読み取り時にはセッションを作らない。表紙の読込と入室が重なると後着のCookieで席を失う。
+func currentProfile(players *store.Players, token string) (store.Profile, error) {
+	out, err := players.Profile(store.Device(token))
+	if errors.Is(err, store.ErrPlayerAuth) {
+		return store.Profile{}, nil
+	}
+	return out, err
+}
+
 func (s *Server) registerProfile(api *gin.RouterGroup) {
 	players := s.playerStore()
 	if players == nil {
@@ -37,14 +46,8 @@ func (s *Server) registerProfile(api *gin.RouterGroup) {
 		c.Next()
 	})
 	profile.GET("", func(c *gin.Context) {
-		// 表紙の読込と入室が重なっても、別のCookieで席を上書きしない。
 		token, _ := c.Cookie(sessionCookieName)
-		if token == "" {
-			c.JSON(http.StatusOK, store.Profile{})
-			return
-		}
-		sess, _ := s.session(c)
-		out, err := players.Profile(store.Device(sess.Token))
+		out, err := currentProfile(players, token)
 		if err != nil {
 			profileError(c, err)
 			return
@@ -53,7 +56,10 @@ func (s *Server) registerProfile(api *gin.RouterGroup) {
 	})
 	edit := profile.Group("", s.checkOrigin(), requireJSON(), newIPRateLimiter(30, time.Minute).middleware("戦績の操作が多すぎます。しばらくお待ちください"))
 	edit.POST("/recovery", func(c *gin.Context) {
-		sess, _ := s.session(c)
+		sess := s.session(c)
+		if sess == nil {
+			return
+		}
 		key, err := players.IssueRecovery(store.Device(sess.Token))
 		if err != nil {
 			profileError(c, err)
@@ -69,7 +75,10 @@ func (s *Server) registerProfile(api *gin.RouterGroup) {
 			jsonError(c, room.ErrInvalidInput)
 			return
 		}
-		sess, _ := s.session(c)
+		sess := s.session(c)
+		if sess == nil {
+			return
+		}
 		key, err := players.SetReader(store.Device(sess.Token), *in.Enabled)
 		if err != nil {
 			profileError(c, err)
@@ -87,12 +96,11 @@ func (s *Server) registerProfile(api *gin.RouterGroup) {
 		}
 		device, _ := c.Cookie(sessionCookieName)
 		if device != "" {
-			sess, _ := s.roomManager.GetOrCreateSession(device)
-			if s.roomManager.HasActiveSeatOrHost(sess) {
+			if sess := s.roomManager.Session(device); sess != nil && s.roomManager.HasActiveSeatOrHost(sess) {
 				c.JSON(http.StatusConflict, gin.H{"error": "参加・主催中のルームを終了するか退室してから復旧してください"})
 				return
 			}
-			current, err := players.Profile(store.Device(sess.Token))
+			current, err := currentProfile(players, device)
 			if err != nil {
 				profileError(c, err)
 				return
@@ -102,12 +110,11 @@ func (s *Server) registerProfile(api *gin.RouterGroup) {
 				return
 			}
 		}
-		token, replacement, err := players.Restore(strings.TrimSpace(in.Code))
+		sess, replacement, err := s.roomManager.RestorePlayer(strings.TrimSpace(in.Code))
 		if err != nil {
 			profileError(c, err)
 			return
 		}
-		sess, _ := s.roomManager.GetOrCreateSession(token)
 		s.setSessionCookie(c, sess)
 		c.JSON(http.StatusOK, gin.H{"recovery_code": replacement})
 	})

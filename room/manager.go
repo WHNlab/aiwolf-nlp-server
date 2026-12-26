@@ -173,7 +173,7 @@ func newRoomID() string {
 // ---- セッション ----
 
 // GetOrCreateSession はCookie相当のトークンを解決する。無ければ新規発行する。
-// 2番目の戻り値は新規発行されたか（Cookieを書き込むべきか）。
+// 2番目の戻り値はCookieを発行するかどうか。戦績の読込障害では nil, false を返す。
 func (m *Manager) GetOrCreateSession(token string) (*Session, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -183,19 +183,29 @@ func (m *Manager) GetOrCreateSession(token string) (*Session, bool) {
 			return s, false
 		}
 	}
+	if m.Players == nil {
+		token = genToken(16)
+	} else if token == "" {
+		token = store.NewDevice()
+	} else if err := m.Players.Resume(token); err != nil {
+		if !errors.Is(err, store.ErrPlayerAuth) {
+			slog.Error("戦績の読み込みに失敗しました", "error", err)
+			return nil, false
+		}
+		token = store.NewDevice()
+	}
+	return m.newSessionLocked(token), true
+}
+
+func (m *Manager) newSessionLocked(token string) *Session {
 	m.startSweeper()
 	if len(m.sessions) >= maxSessions {
 		m.evictSessionLocked()
 	}
-	if m.Players == nil {
-		token = genToken(16)
-	} else if token == "" || !m.Players.Resume(token) {
-		token = store.NewDevice()
-	}
 	// 再起動や戦績の復旧後はルームでの権限を引き継がない。
 	s := &Session{Token: token, UserID: "u-" + ulid.Make().String(), Created: m.clock(), lastSeen: m.clock()}
 	m.sessions[s.Token] = s
-	return s, true
+	return s
 }
 
 func (m *Manager) Session(token string) *Session {

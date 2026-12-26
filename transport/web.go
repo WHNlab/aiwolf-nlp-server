@@ -193,17 +193,17 @@ func (s *Server) checkOrigin() gin.HandlerFunc {
 
 // ---- セッション ----
 
-func (s *Server) session(c *gin.Context) (*room.Session, bool) {
-	if s.roomManager == nil {
-		return nil, false
-	}
+func (s *Server) session(c *gin.Context) *room.Session {
 	token, _ := c.Cookie(sessionCookieName)
 	sess, fresh := s.roomManager.GetOrCreateSession(token)
+	if sess == nil {
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "戦績を読み込めません。しばらくしてからお試しください"})
+		return nil
+	}
 	if fresh {
-		// 発行済みなら毎回Cookieを書き直す。SSEの初回接続にも乗る。
 		s.setSessionCookie(c, sess)
 	}
-	return sess, fresh
+	return sess
 }
 
 func (s *Server) setSessionCookie(c *gin.Context, sess *room.Session) {
@@ -218,6 +218,16 @@ func (s *Server) setSessionCookie(c *gin.Context, sess *room.Session) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   365 * 24 * 60 * 60,
 	})
+}
+
+// 部屋が存在しない場合や戦績の読込障害では、Cookieやルームを変更せずに処理を終える。
+func (s *Server) roomAndSession(c *gin.Context) (*room.Room, *room.Session) {
+	r := s.roomParam(c)
+	if r == nil {
+		jsonError(c, room.ErrRoomNotFound)
+		return nil, nil
+	}
+	return r, s.session(c)
 }
 
 func (s *Server) roomParam(c *gin.Context) *room.Room {
@@ -293,7 +303,10 @@ func (s *Server) handleRoomPresets(c *gin.Context) {
 }
 
 func (s *Server) handleCreateRoom(c *gin.Context) {
-	sess, _ := s.session(c)
+	sess := s.session(c)
+	if sess == nil {
+		return
+	}
 	var body struct {
 		RoomName     string             `json:"room_name"`
 		UserName     string             `json:"user_name"`
@@ -343,12 +356,10 @@ func (s *Server) handleListRooms(c *gin.Context) {
 }
 
 func (s *Server) handleJoinRoom(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	var body struct {
 		Name        string `json:"name"`
 		Mode        string `json:"mode"`
@@ -368,12 +379,10 @@ func (s *Server) handleJoinRoom(c *gin.Context) {
 }
 
 func (s *Server) handleLeaveRoom(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	if err := s.roomManager.Leave(r, sess); err != nil {
 		jsonError(c, err)
 		return
@@ -382,12 +391,10 @@ func (s *Server) handleLeaveRoom(c *gin.Context) {
 }
 
 func (s *Server) handleCloseRoom(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	if err := s.roomManager.Close(r, sess); err != nil {
 		jsonError(c, err)
 		return
@@ -396,12 +403,10 @@ func (s *Server) handleCloseRoom(c *gin.Context) {
 }
 
 func (s *Server) handleStartRoom(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	if err := s.roomManager.Start(r, sess); err != nil {
 		jsonError(c, err)
 		return
@@ -410,23 +415,19 @@ func (s *Server) handleStartRoom(c *gin.Context) {
 }
 
 func (s *Server) handleGetRoom(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	out := s.roomView(r, sess)
 	c.JSON(http.StatusOK, out)
 }
 
 func (s *Server) handleRoomHistory(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	cursor := 0
 	if v := c.Query("cursor"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -442,12 +443,10 @@ func (s *Server) handleRoomHistory(c *gin.Context) {
 }
 
 func (s *Server) handleRoomEvents(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	ch, cancel, ok := s.roomManager.Subscribe(r, sess)
 	if !ok {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "このルームの同時接続数が上限に達しています"})
@@ -458,12 +457,10 @@ func (s *Server) handleRoomEvents(c *gin.Context) {
 }
 
 func (s *Server) handleClaimSeat(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	var body struct {
 		Phrase string `json:"phrase"`
 	}
@@ -479,12 +476,10 @@ func (s *Server) handleClaimSeat(c *gin.Context) {
 }
 
 func (s *Server) handleSendAdvice(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	var body struct {
 		Text string `json:"text"`
 	}
@@ -500,12 +495,10 @@ func (s *Server) handleSendAdvice(c *gin.Context) {
 }
 
 func (s *Server) handleListConsultations(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	events, _, err := s.roomManager.ReadHistory(r, sess, 0)
 	if err != nil {
 		jsonError(c, err)
@@ -526,12 +519,10 @@ func (s *Server) handleListConsultations(c *gin.Context) {
 // handleAgentInvite は自分の席にAIを接続するためのURLと案内を返す。
 // 席トークンは秘密情報なので所有者以外には返さない。
 func (s *Server) handleAgentInvite(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	wsScheme := "ws"
 	if c.Request.TLS != nil {
 		wsScheme = "wss"
@@ -558,12 +549,10 @@ func (s *Server) handleAgentInvite(c *gin.Context) {
 
 // handleUpdateRental は待機中のレンタル席のAI名・カスタムSKILLを更新する。席の所有者のみ。
 func (s *Server) handleUpdateRental(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
-	sess, _ := s.session(c)
 	var body struct {
 		RentalName  string `json:"rental_name"`
 		RentalSkill string `json:"rental_skill"`
@@ -592,7 +581,10 @@ func (s *Server) handleQuickJoin(limit *ipRateLimiter) gin.HandlerFunc {
 			jsonError(c, room.ErrInvalidInput)
 			return
 		}
-		sess, _ := s.session(c)
+		sess := s.session(c)
+		if sess == nil {
+			return
+		}
 		r, result, err := s.roomManager.QuickJoin(sess, p, func() bool { return limit.allow(c.RemoteIP()) })
 		if err != nil {
 			if errors.Is(err, room.ErrRentalInUse) {
@@ -609,9 +601,8 @@ func (s *Server) handleQuickJoin(limit *ipRateLimiter) gin.HandlerFunc {
 }
 
 func (s *Server) handlePerspective(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
 	var body struct {
@@ -621,7 +612,6 @@ func (s *Server) handlePerspective(c *gin.Context) {
 		jsonError(c, room.ErrInvalidInput)
 		return
 	}
-	sess, _ := s.session(c)
 	if err := s.roomManager.SetPerspective(r, sess, body.Mode); err != nil {
 		jsonError(c, err)
 		return

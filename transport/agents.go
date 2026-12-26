@@ -128,7 +128,10 @@ func (s *Server) registerAgents(router *gin.Engine, rooms *gin.RouterGroup) {
 			reply(c)(nil, agentsession.ErrCode)
 			return
 		}
-		sess, _ := s.session(c)
+		sess := s.session(c)
+		if sess == nil {
+			return
+		}
 		seat, rules, _ := r.AgentSeat(sess)
 		if seat == "" {
 			reply(c)(nil, agentsession.ErrCode)

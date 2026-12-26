@@ -154,11 +154,15 @@ func (p *Players) save(ref PlayerRef, r playerRecord) error {
 	return saveAtomic(p.path(ref), ".player-*", data, 0700, 0600)
 }
 
-func (p *Players) Resume(token string) bool {
+// 保存先の障害を未登録端末と取り違えてCookieを上書きしない。
+func (p *Players) Resume(token string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	_, err := p.owner(Device(token), false)
-	return err == nil
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrPlayerAuth
+	}
+	return err
 }
 
 func (p *Players) Profile(ref PlayerRef) (Profile, error) {

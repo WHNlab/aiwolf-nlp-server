@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
@@ -108,4 +110,51 @@ func TestProfileSameOrigin(t *testing.T) {
 		require.Equal(t, 403, rec.Code)
 		require.Empty(t, rec.Result().Cookies())
 	}
+}
+
+func TestUnreadableProfilePreservesDevice(t *testing.T) {
+	cfg := testConfig(t, true, false)
+	dir := filepath.Join(os.Getenv("AIWOLF_DATA_DIR"), "players")
+	players, err := store.NewPlayers(dir)
+	require.NoError(t, err)
+	token := store.NewDevice()
+	require.NoError(t, players.Record(store.Device(token), true, false))
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	original, err := os.ReadFile(files[0])
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(files[0], []byte("{"), 0600))
+
+	s, err := NewServer(cfg)
+	require.NoError(t, err)
+	router := s.buildWebRouter()
+	defer s.agents.Close()
+	defer s.roomManager.BeginShutdown()
+	send := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
+		req.Header.Set("Content-Type", "application/json")
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		return out
+	}
+	for _, rec := range []*httptest.ResponseRecorder{
+		send("GET", "/api/v1/profile", ""),
+		send("POST", "/api/v1/profile/recovery", "{}"),
+		send("POST", "/api/v1/profile/restore", `{"code":"test"}`),
+		send("POST", "/api/v1/rooms", `{"user_name":"本人","agent_count":5}`),
+	} {
+		require.Equal(t, 503, rec.Code)
+		require.Empty(t, rec.Result().Cookies())
+	}
+	require.Nil(t, s.roomManager.Session(token))
+	require.NoError(t, os.WriteFile(files[0], original, 0600))
+	retry := send("GET", "/api/v1/profile", "")
+	require.Equal(t, 200, retry.Code)
+	require.Contains(t, retry.Body.String(), `"wins":1`)
+	require.Empty(t, retry.Result().Cookies())
+	create := send("POST", "/api/v1/rooms", `{"user_name":"本人","agent_count":5}`)
+	require.Equal(t, 200, create.Code)
+	require.Equal(t, token, create.Result().Cookies()[0].Value)
 }

@@ -42,9 +42,8 @@ func decodeAvatar(encoded string) ([]byte, error) {
 }
 
 func (s *Server) handleAvatar(c *gin.Context) {
-	r := s.roomParam(c)
-	if r == nil {
-		jsonError(c, room.ErrRoomNotFound)
+	r, sess := s.roomAndSession(c)
+	if sess == nil {
 		return
 	}
 	var body struct {
@@ -55,7 +54,6 @@ func (s *Server) handleAvatar(c *gin.Context) {
 		jsonError(c, room.ErrInvalidInput)
 		return
 	}
-	sess, _ := s.session(c)
 	var photo []byte
 	if body.Photo != nil {
 		var err error
