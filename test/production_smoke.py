@@ -87,8 +87,21 @@ def wait_until(fn):
     raise AssertionError("応答が時間内にありません")
 
 
+def wait_for_server():
+    try:
+        wait_until(lambda: call("/api/v1/healthz")["status"] == "ok")
+    except AssertionError as exc:
+        # コンテナ削除前に、対戦ログを出力せず起動失敗の原因だけを残す。
+        logs = compose("logs", "--no-color", "--tail", "20", "server", capture=True)
+        for line in reversed(logs.splitlines()):
+            if any(msg in line for msg in ("ERROR 設定を読み込めません", "ERROR サーバを作成できません",
+                                           "ERROR サーバが異常終了しました")):
+                raise AssertionError(line) from exc
+        raise
+
+
 def play_and_restore():
-    wait_until(lambda: call("/api/v1/healthz")["status"] == "ok")
+    wait_for_server()
     room = call("/api/v1/rooms", dict(user_name="主催", agent_count=5, is_public=False), 0)
     rid = room["room_id"]
     base = "/api/v1/rooms/" + rid
@@ -118,7 +131,7 @@ def play_and_restore():
     print("OK  5 players, expressions, saved results")
     assert "private-owner-note" not in compose("logs", "--no-color", "server", capture=True)
     compose("up", "-d", "--no-build", "--pull", "never", "--force-recreate", "server")
-    wait_until(lambda: call("/api/v1/healthz")["status"] == "ok")
+    wait_for_server()
     assert call("/api/v1/profile", actor=0)["win_rate"] == stats["win_rate"]
     assert mcp("get_stats", stats_key=reader)["stats"]["games"] == 1
     assert call(base, actor=0)["status"] == "finished"

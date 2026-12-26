@@ -14,7 +14,11 @@ ARG BUILD=docker
 RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags "-X main.version=${VERSION} -X main.revision=${REVISION} -X main.build=${BUILD}" \
     -o /out/aiwolf-nlp-server .
-RUN mkdir -p /out/data/room-replays /out/log /out/cache
+# COPY --chmod が転送先のディレクトリにも効く環境があるため、読み取りと探索の権限を別々に設定する。
+RUN mkdir -p /out/data/room-replays /out/log /out/cache /out/config \
+    && cp /src/config/*.yml /out/config/ \
+    && chmod 0755 /out/config \
+    && chmod 0444 /out/config/*.yml
 
 # ---- runtime stage ----
 # CGO無効の静的バイナリ向けに最小の distroless/static を使う。
@@ -27,8 +31,7 @@ COPY --from=build /out/aiwolf-nlp-server /aiwolf-nlp-server
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=build --chown=65532:65532 /out/log /log
 COPY --from=build --chown=65532:65532 /out/cache /cache
-# チェックアウト時の umask にかかわらず、非 root ユーザーが同梱の設定を読めるようにする。
-COPY --from=build --chmod=0444 /src/config/*.yml /config/
+COPY --from=build /out/config /config
 
 # 既定の待ち受けはループバックのため、コンテナ外から接続できるようにし、記録は用意済みの /data へ保存する。
 ENV HOST=0.0.0.0 \
