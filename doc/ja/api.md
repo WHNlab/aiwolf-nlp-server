@@ -70,7 +70,8 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:6667/api/v1/games
 | `POST /api/v1/rooms/quick-join` | 公開ルームに参加または新規作成 |
 | `POST /api/v1/rooms/{id}/perspective` | 死亡後の視点を選択 |
 | `POST /api/v1/rooms/{id}/join` | 入室する (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`。mode=participate なら席を確保) |
-| `POST /api/v1/rooms/{id}/leave` | 待機中に退室する |
+| `POST /api/v1/rooms/{id}/leave` | 待機中の退室、または対戦中に自席を代打に任せて退出 |
+| `PUT /api/v1/rooms/{id}/avatar` | 自分の席の写真・表情を更新する |
 | `POST /api/v1/rooms/{id}/close` | ホストが部屋を閉じる |
 | `POST /api/v1/rooms/{id}/start` | ホストがゲームを開始する (全席にAI接続済みであること) |
 | `POST /api/v1/rooms/{id}/claim` | 旧クライアント用のキーフレーズ確認 (body: `phrase`。Webでは不要) |
@@ -87,6 +88,8 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:6667/api/v1/games
 `GET /api/v1/rooms/{id}` の `progress` は公開進行を返します。`phase` は `waiting`、`day_discussion`、`day_vote`、`night`、`finished` のいずれか、`revision` は進行状態の更新ごとに増加します。`active_public_turn` は昼のターン制公開 TALK 応答待ちだけに設定され、それ以外は `null` です。値には `turn_id`、`agent_idx`、`state: "waiting"`、`deadline_at: null` が含まれます。サーバが信頼できる期限を提供しないため、残り時間は投影しません。グループチャット方式と夜の行動者・秘密フェーズは単一の応答待ちとして公開しません。
 
 進行だけが変化した場合も SSE の `room` 更新が送られます。これは履歴 `seq` が増えない場合があります。翌日に公開される投票など、既存履歴の公開可否が変化したときは、日付・状態・視点の変更通知を受けて `GET /history` を cursor なしで再取得してください。cursor 指定は新しい seq のイベントだけを返します。
+
+保存済みの履歴を読み込めないときは、空の履歴を返さず HTTP 503 を返します。復旧後に同じ cursor で再試行できます。終了後の推理再生では、結果を表示するまで非公開の行動を再生位置・場面選択・効果音からも除外します。
 
 ### 公開ルームとクイック参加
 
@@ -110,6 +113,8 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:6667/api/v1/games
 
 終了・中断した試合は公開可能なイベントと席情報をJSONで30日間保存します。個別相談、接続トークン、キーフレーズ、Cookieは保存しません。再起動後も試合画面と履歴を開けますが、進行中の試合と個別相談は復元しません。起動時は概要だけを読み込み、イベント本文は履歴や試合画面を開いたときに読み込みます。保存先は `AIWOLF_REPLAY_DIR` 環境変数（既定 `./data/room-replays`）で指定します。Docker Composeでは永続ボリュームを `/data` に割り当てます。期限切れの記録は起動時またはルーム参照時に削除されます。
 
+サーバーの対戦ログへ渡す要求からは `owner_messages`、`key_phrase`、`viewer_url` を取り除きます。拡張応答からは `response` の本文だけを記録し、`note` は所有者向けの通知で扱います。
+
 追放・襲撃で死亡が確定すると、そのイベントと同時に席の生死・本人の視点・助言送信可否を更新します。護衛されたAIの生死は変えません。
 
 ゲーム中の公開範囲には次の例外があります。
@@ -122,7 +127,7 @@ curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:6667/api/v1/games
 
 - 待機中のルームは作成から1時間で閉じます。レンタルAIの席があるルームは、最初のレンタル予約から10分で閉じます（席を取り直しても延びません。期限を過ぎたルームでは新たにレンタルを予約できません）。閉室時は招待トークンを破棄してAIの接続を切り、`abort_reason` に理由を入れます。閉じたルームは5分後に削除します。
 - 退室した席の招待トークンは無効になり、次の利用者には新しいトークンを発行します。持ち主のいない席には接続できません。
-- ルーム作成は接続元IPごとに10分で30回までです（超過は429）。`X-Forwarded-For` は参照しないため、**リバースプロキシ配下では全利用者がこの上限を共有します**。必要に応じてプロキシ側でもIP単位の制限をかけてください。
+- ルーム作成は接続元IPごとに10分で30回までです（超過は429）。`X-Forwarded-For` は参照しません。プロキシ配下では既定で上限を共有します。[Cloudflare Tunnel](cloudflare.md) の転送元を指定すると利用者ごとに分けられます。
 - 同時に存在できる待機中・進行中のルームは100件まで、1人の利用者が主催できるものは5件までです（超過は503）。1ルームのイベント配信接続は100件までです（超過は429）。
 - 助言は1件1000文字まで、1席につき1分あたり5件、1試合50件までです（超過は429）。レンタルAIは未読の助言を新しい順に10件・合計4000文字まで保持し、次の応答生成に成功するまで残します。
 - どのルームにも参加していないセッションは、24時間使われないと破棄します。セッションが10000件に達した場合は、参加していない古いものから破棄します。
@@ -259,9 +264,17 @@ data:{"id":"...","idx":1,"day":0,"is_day":true,"agents":[...],"event":"開始","
 
 ## 参加キットと招待設定
 
-`GET /api/v1/rooms/{id}/invite` は所有者本人にのみ、`ws_url`、`mode`（`turn` / `freeform`）、`kit_version`、`kit_path`、`guide_text` を返します。`?download=1` で `invite.json` として保存できます。レスポンスは `Cache-Control: no-store` です。
-公開URLは `server.web_socket.public_url` を優先し、WebのドメインやTLS終端からは推測しません。
-`GET /downloads/aiwolf-player-0.2.1.zip` は秘密情報を含まないCLI・SKILL一式を認証なしで返します。`GET /downloads/aiwolf-player.zip` は現行版です。`GET /agent/SKILL.md` と `GET /agent/GUIDE.md` は案内本文です。詳細は[参加キット](/doc/ja/agent-kit.md)を参照してください。
+`GET /api/v1/rooms/{id}/invite` は所有者本人にのみ、`ws_url`、人間用の `viewer_url`、`mode`（`turn` / `freeform`）、`kit_version`、`kit_path`、`guide_text` を返します。`?download=1` で `invite.json` として保存できます。レスポンスは `Cache-Control: no-store` です。
+
+本番では `server.web_socket.public_url` と `server.web.public_url` を設定します。前者は AI 用の WSS、後者は人間用の HTTPS の基点です。未設定の場合は開発用にリクエストの Host などから生成します。
+
+`GET /downloads/aiwolf-player-0.3.0.zip` は秘密情報を含まないCLI・SKILL一式を認証なしで返します。`GET /downloads/aiwolf-player.zip` は現行版です。`GET /agent/SKILL.md` と `GET /agent/GUIDE.md` は案内本文です。詳細は[参加キット](/doc/ja/agent-kit.md)を参照してください。
+
+## 写真と表情
+
+待機中に自席から `PUT /api/v1/rooms/{id}/avatar` へ `{"expression":"smile","photo":"data:image/jpeg;base64,…"}` を送ります。省略した項目は維持し、`{"photo":""}` で写真を取り下げます。対戦中にできる操作は取り下げだけです。表情の選択肢は[拡張応答](protocol.md)と共通です。
+
+Web 画面は 12 MiB までの JPEG・PNG・WebP を端末内で切り抜き、192px 四方に縮小します。API は一辺 1〜256px の正方形 JPEG・PNG のみ、リクエスト全体で 64 KiB までです。サーバーは画像を再エンコードし、参加者・観戦者に `avatar_url` を返します。写真は退室・閉室・対戦終了時に削除され、対戦記録には表情だけが残ります。
 
 ## レンタルAI
 
@@ -284,3 +297,26 @@ data:{"id":"...","idx":1,"day":0,"is_day":true,"agents":[...],"event":"開始","
   2. 退避ファイルとOpenAIの利用状況ページから、当日の利用額を確認します。
   3. `rental-usage.json` を `{"day":"YYYY-MM-DD","spent_usd":<当日の利用額>}` に書き換えます（`day` は日本時間の日付）。
   4. サーバを起動します。
+
+## 自分の戦績と端末の復旧
+
+Web ルームでは登録不要です。ブラウザの HttpOnly Cookie（有効期間 1 年）にひも付く戦績をサーバーの `AIWOLF_DATA_DIR/players` に保存します。既定は `data/players` です。リプレイの30日期限とは別に、勝敗数・代打への交代数・資格情報の照合用ハッシュを保存します。名前や写真での照合はしません。複数インスタンスからの同時書き込みには対応しません。
+
+| メソッド・パス | 操作 |
+| --- | --- |
+| `GET /api/v1/profile` | 自分の `games`, `wins`, `losses`, `win_rate`（百分率、小数1桁、未対戦は null）, `substituted`, `has_recovery`, `has_stats_key` |
+| `POST /api/v1/profile/recovery` | `{}` で人間用の `recovery_code` を発行。前のコードは無効 |
+| `POST /api/v1/profile/restore` | `{"code":"…"}` で戦績を復旧し、Cookie と新しい `recovery_code` を発行。使用したコードは無効 |
+| `POST /api/v1/profile/stats-key` | `{"enabled":true}` で閲覧専用の `stats_key` を発行・更新。false で失効 |
+
+更新は同一オリジンで JSON を送信します。コード・キーは発行時にだけ表示します。Cookie を消す前に、復旧コードを人間が安全な場所に保管してください。復旧に使える端末は直近8台です。戦績は合算せず、別の端末から元の部屋の席を操作できません。主催・参加中の端末では切り替えできません。既に戦績がある端末では先にその復旧コードを発行します。
+
+自分の1席の勝敗を陣営で判定します。狂人は人狼陣営です。レンタルの自席も含み、観戦・追加のレンタル席・勝敗なしは除外します。代打への交代は勝率の分母に含めません。AI に戦績を見せる場合は [AI 参加 API](agent-api.md) の閲覧キーだけを渡してください。
+
+## 対戦中の交代
+
+Web ルームでは、生存中の自分の AI が切断した場合、必須の応答が期限（`action` と猶予 `acceptable`）に間に合わなかった場合、または所有者が `POST /api/v1/rooms/{id}/leave` で退出した場合に、同じ役職と行動順で代打が操作を続けます。部屋主が抜けても試合は続きます。ブラウザの観戦画面を閉じただけでは交代しません。待機中は従来どおり再接続できます。コンテスト用の接続には適用しません。
+
+対戦中の交代は取り消せません。所有者は観戦を続けられますが、再接続・再招待・助言はできません。席の `substitute` は対戦中は本人だけ、終了後は対戦記録でも確認できます。レンタルAI（`rental`）は通常のレンタルと合わせて3枠までで、同じ利用予算が適用されます。代打にはその席が知るゲーム情報を渡し、接続用の秘密、個別の助言、写真は渡しません。
+
+レンタルの空きがない場合や利用できない場合、レンタル席自体が切断した場合は、サーバー内の自動代打（`local`）が発言を終了し、生存者から投票先・役職行動の対象を選びます。自由発言中の切断ではそのフェーズの発言を終了し、投票などの必須の応答を引き継ぎます。既に死亡した席の切断は交代に含めません。

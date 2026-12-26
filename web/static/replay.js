@@ -19,6 +19,15 @@ export function visibleTimeline(events) {
     .sort((a, b) => (a.seq || 0) - (b.seq || 0));
 }
 
+// 推理中は非公開の行動を再生バー・場面ジャンプ・効果音にも反映しない。
+const publicKinds = new Set(['game_start','talk','day','execute','attack']);
+
+export function replayTimeline(timeline, god) {
+  if (god) return timeline;
+  const end = timeline.findLast(e => e.type === 'game_end' || e.type === 'result');
+  return timeline.filter(e => publicKinds.has(e.type) || e === end);
+}
+
 // 再生位置は件数ではなく最後に表示した seq で引き継ぐ。終了や死亡で視点が広がると
 // 過去の囁きなどが途中に挿入され、件数では既読の場面へ戻ってしまう。
 export function carryPosition(prevTimeline, pos, timeline) {
@@ -67,12 +76,16 @@ export function projectRoom(room, timeline, upto, { revealResult = false } = {})
   view.progress = { ...(room?.progress || {}) };
   const byIdx = new Map(view.seats.map(s => [s.agent_idx, s]));
   // 終了後の部屋データは「最終状態」なので、再生中は生死と日付を最初から積み直す。
-  for (const seat of view.seats) seat.alive = true;
+  for (const seat of view.seats) {
+    seat.alive = true;
+    seat.expression = '';
+  }
   let day = 0;
   let phase = 'starting';
   for (let i = 0; i < n; i++) {
     const e = events[i];
     if (typeof e.day === 'number') day = e.day;
+    if (e.type === 'talk' && byIdx.has(e.from_idx)) byIdx.get(e.from_idx).expression = e.expression || '';
     const next = phaseAfterEvent(e);
     if (next) phase = next;
     if ((e.type === 'execute' || e.type === 'attack') && e.to_idx != null) {
@@ -141,9 +154,9 @@ export function replayDelayFor(prev, e, phaseChanged, speed = 1) {
 }
 
 // 推理中は許可した種類だけを渡す。護衛が成功した夜も公開上は犠牲なし。
-export function replayFrame(room, timeline, pos, god) {
+export function replayFrame(room, timeline, pos, god, complete = timeline) {
   const events = timeline.slice(0,pos);
-  if (pos >= timeline.length) return { room, events };
+  if (pos >= timeline.length) return { room, events:complete };
   const view = projectRoom(room,timeline,pos);
   view.replaying = true;
   view.viewer = {...room.viewer, view_mode:god ? 'omniscient' : 'public', can_consult:false, can_switch_perspective:false};
@@ -151,10 +164,10 @@ export function replayFrame(room, timeline, pos, god) {
   view.abort_reason = view.win_side = undefined;
   view.seats.forEach((seat,i) => {
     seat.role = god ? room.seats[i].role : '';
-    seat.rental_error = seat.rental_state = '';
+    seat.rental_error = seat.rental_state = seat.substitute = '';
   });
   if (god) return {room:view, events};
-  const visible = events.filter(e => ['game_start','talk','day','execute','attack'].includes(e.type))
+  const visible = events.filter(e => publicKinds.has(e.type))
     .map(e => e.type === 'attack' && e.guarded ? {type:'attack', day:e.day, seq:e.seq, text:'襲撃なし'} : e);
   if (view.progress.phase === 'finished') view.progress.phase = 'day_result';
   return {room:view, events:visible};

@@ -4,6 +4,8 @@
 .claude
 dist
 log
+data
+**/.env
 cache
 doc
 *.md

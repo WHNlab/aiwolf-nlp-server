@@ -31,9 +31,11 @@ type Agent struct {
 	HasError           bool
 	KeyPhrase          string
 	OwnerInbox         *OwnerInbox
+	ViewerURL          string
 	msgChan            chan AgentMessage
 	done               <-chan struct{}
 	errVal             *atomic.Value
+	handoff            *seatHandoff
 }
 
 // conn.Seat があれば席情報（キーフレーズ・助言の受信箱）をエージェントへ引き渡す。
@@ -43,7 +45,11 @@ func applySeatContext(a *Agent, conn Connection) {
 	}
 	a.KeyPhrase = conn.Seat.KeyPhrase
 	a.OwnerInbox = conn.Seat.Inbox
+	a.ViewerURL = conn.Seat.ViewerURL
 	a.BotName = conn.Seat.BotName
+	if conn.Seat.OnDisconnect != nil {
+		a.handoff = &seatHandoff{activate: conn.Seat.OnDisconnect}
+	}
 }
 
 func NewAgent(idx int, role Role, conn Connection) *Agent {
@@ -175,7 +181,45 @@ func (a *Agent) DrainMessages() {
 	}
 }
 
+// Responder はルームが用意した代打。呼び出しはゲーム進行側だけで直列に行う。
+type Responder func(Packet) string
+
+type seatHandoff struct {
+	activate func() Responder
+	answer   Responder
+}
+
+// TakeOver は切断した席を一度だけ切り替える。通常のコンテスト接続の失敗判定は維持する。
+func (a *Agent) TakeOver() bool {
+	if a.handoff == nil {
+		return false
+	}
+	if a.handoff.answer == nil {
+		a.handoff.answer = a.handoff.activate()
+		if a.handoff.answer == nil {
+			return false
+		}
+		a.Connection.Close()
+	}
+	a.HasError = false
+	return true
+}
+
 func (a *Agent) SendPacket(packet Packet, actionTimeout, responseTimeout, acceptableTimeout time.Duration) (string, error) {
+	if a.handoff == nil || a.handoff.answer == nil {
+		answer, err := a.sendOnline(packet, actionTimeout, responseTimeout, acceptableTimeout)
+		if err == nil || *packet.Request == R_FINISH || !a.TakeOver() {
+			return answer, err
+		}
+	}
+	// 送信中の切断でも、同じ手番を代打に渡して投票や役職行動を落とさない。
+	if packet.Request.RequireResponse {
+		return a.handoff.answer(packet), nil
+	}
+	return "", nil
+}
+
+func (a *Agent) sendOnline(packet Packet, actionTimeout, responseTimeout, acceptableTimeout time.Duration) (string, error) {
 	if a.HasError {
 		slog.Error("エージェントにエラーが発生しているため、リクエストを送信できません", "agent", a.String())
 		return "", errors.New("エージェントにエラーが発生しているため、リクエストを送信できません")
@@ -195,15 +239,20 @@ func (a *Agent) SendPacket(packet Packet, actionTimeout, responseTimeout, accept
 		slog.Error("パケットの送信に失敗しました", "error", err)
 		return "", err
 	}
-	slog.Info("パケットを送信しました", "agent", a.String(), "packet", packet)
+	// 個別の助言や接続情報を通常のサーバーログに残さない。
+	slog.Info("パケットを送信しました", "agent", a.String(), "request", packet.Request.String())
 	if packet.Request.RequireResponse {
 		data, err := a.receive(actionTimeout + acceptableTimeout)
 		if err == nil {
 			response := strings.ReplaceAll(string(data), "\n", "")
-			slog.Info("レスポンスを受信しました", "agent", a.String(), "response", response)
+			slog.Info("レスポンスを受信しました", "agent", a.String(), "request", packet.Request.String())
 			return response, nil
 		}
 		// 読み取りエラーはクローズコードによらず切断とみなす。NAME確認はタイムアウト時のみ。
+		if a.handoff != nil && errors.Is(err, errReceiveTimeout) {
+			// Museの中継サーバーは操作元が離脱してもNAMEに応答できるため、手番の期限で判断する。
+			return "", err
+		}
 		if !errors.Is(err, errReceiveTimeout) {
 			slog.Error("接続が切断されました", "agent", a.String(), "error", err)
 			a.HasError = true
@@ -238,10 +287,10 @@ func (a *Agent) SendPacket(packet Packet, actionTimeout, responseTimeout, accept
 				return "", err
 			}
 			if strings.TrimRight(string(data), "\n") == a.OriginalName {
-				slog.Info("NAMEリクエストのレスポンスを受信しました", "agent", a.String(), "response", string(data))
+				slog.Info("NAMEリクエストのレスポンスを受信しました", "agent", a.String())
 				return "", errors.New("リクエストのレスポンス受信がタイムアウトしました")
 			}
-			slog.Warn("NAMEリクエストのレスポンスと一致しない本文を読み捨てました", "agent", a.String(), "response", string(data))
+			slog.Warn("NAMEリクエストのレスポンスと一致しない本文を読み捨てました", "agent", a.String())
 		}
 	}
 	return "", nil

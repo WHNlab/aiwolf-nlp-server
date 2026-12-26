@@ -18,7 +18,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
+EXPRESSIONS = ("neutral", "smile", "think", "surprise", "doubt", "worry")
 ACTIONS = {"TALK", "WHISPER", "VOTE", "DIVINE", "GUARD", "ATTACK"}
 TERMINAL = {"finished", "disconnected", "error"}
 DEFAULT_WAIT_SECONDS = 15
@@ -39,8 +40,9 @@ def read(path):
 
 
 class Bridge:
-    def __init__(self, name):
+    def __init__(self, name, viewer_url=None):
         self.name = name
+        self.viewer_url = viewer_url
         self.cv = threading.Condition()
         self.ws = None
         self.status = "connecting"
@@ -101,7 +103,7 @@ class Bridge:
         if pending:
             pending["remaining_seconds"] = max(0, round(self.deadline - time.monotonic(), 2))
         return {"status": "expired" if expired else self.status, "error": self.error,
-                "pending": pending, "info": self.info, "setting": self.setting,
+                "viewer_url": self.viewer_url, "pending": pending, "info": self.info, "setting": self.setting,
                 "events": [e for e in self.events if e["seq"] > cursor], "cursor": self.seq,
                 "history_gap": bool(self.events and cursor < self.events[0]["seq"] - 1)}
 
@@ -110,7 +112,7 @@ class Bridge:
             self.cv.wait_for(lambda: self.seq > cursor or (self.pending is not None and time.monotonic() < self.deadline) or self.status in TERMINAL, timeout=wait)
             return self.snapshot(cursor)
 
-    def act(self, request_id, text, note):
+    def act(self, request_id, text, note, expression=""):
         with self.cv:
             if not self.pending or self.pending["request_id"] != request_id:
                 raise ValueError("要求IDが無効か、既に送信済みです")
@@ -121,6 +123,8 @@ class Bridge:
             if not isinstance(note, str) or len(note) > 1000:
                 raise ValueError("個別メモは1000文字以内で指定してください")
             req = self.pending["action"]
+            if expression and (req != "TALK" or expression not in EXPRESSIONS):
+                raise ValueError("表情は公開発言（TALK）でのみ指定できます")
             if req not in {"TALK", "WHISPER"}:
                 targets = self.info.get("status_map", {})
                 no_attack = req == "ATTACK" and self.setting.get("attack_vote", {}).get("allow_no_target") and text == "None"
@@ -130,7 +134,10 @@ class Bridge:
             self.pending = None
             self.status = "waiting"
             try:
-                self.ws.send(json.dumps({"response": text, "note": note}, ensure_ascii=False))
+                payload = {"response": text, "note": note}
+                if expression:
+                    payload["expression"] = expression
+                self.ws.send(json.dumps(payload, ensure_ascii=False))
             except Exception:
                 self.status = "error"
                 self.error = "応答の送信に失敗しました。自動再送はしません"
@@ -148,13 +155,18 @@ def validate_invite(invite):
     q = urllib.parse.parse_qs(u.query)
     if not q.get("room_id") or not q.get("seat_token"):
         raise ValueError("招待設定にRoomIDまたは席トークンがありません")
+    if invite.get("viewer_url"):
+        view = urllib.parse.urlsplit(invite["viewer_url"])
+        if (view.scheme not in ("https", "http") or not view.hostname or view.username is not None
+                or view.query or view.path != "/" or view.fragment != "/rooms/" + q["room_id"][0]):
+            raise ValueError("観戦URLには対象ルームへのリンクだけを指定してください")
 
 
 def daemon(session, name):
     from websockets.sync.client import connect
 
     invite = read(session / "invite.json")
-    bridge = Bridge(name)
+    bridge = Bridge(name, invite.get("viewer_url"))
     token = secrets.token_urlsafe(32)
     stopping = threading.Event()
 
@@ -178,7 +190,7 @@ def daemon(session, name):
                     with bridge.cv:
                         out = bridge.snapshot(bridge.seq)
                 elif self.path == "/act":
-                    out = bridge.act(body.get("request_id"), body.get("text"), body.get("note", ""))
+                    out = bridge.act(body.get("request_id"), body.get("text"), body.get("note", ""), body.get("expression", ""))
                 elif self.path == "/disconnect":
                     stopping.set()
                     if bridge.ws:
@@ -278,6 +290,7 @@ def main():
     p.add_argument("--request-id", required=True)
     p.add_argument("--text", required=True)
     p.add_argument("--note", default="")
+    p.add_argument("--expression", choices=EXPRESSIONS, default="")
     sub.add_parser("status")
     sub.add_parser("disconnect")
     p = sub.add_parser("_serve", help=argparse.SUPPRESS)
@@ -324,7 +337,7 @@ def main():
                 cursor = args.cursor if args.command == "next" and args.cursor is not None else (read(cursor_file) if cursor_file.exists() else 0)
                 body = {"cursor": cursor, "wait": args.wait if args.command == "next" else 0}
             elif args.command == "act":
-                body = {"request_id": args.request_id, "text": args.text, "note": args.note}
+                body = {"request_id": args.request_id, "text": args.text, "note": args.note, "expression": args.expression}
             out = control(session, "next" if args.command == "resume" else args.command, body)
             if args.command == "resume" or (args.command == "next" and args.cursor is None):
                 save(session / "cursor.json", out["cursor"])

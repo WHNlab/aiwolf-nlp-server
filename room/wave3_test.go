@@ -161,3 +161,31 @@ func TestStartWithoutConnectionsReportsNotReady(t *testing.T) {
 		t.Fatal("待機状態に戻っていません")
 	}
 }
+
+func TestRoomNamesAndSeatsStayLocalToSuccessfulJoins(t *testing.T) {
+	m, _ := newBatchRentalManager(t)
+	r, _ := createRoom(t, m, "external")
+	viewer, _ := m.GetOrCreateSession("")
+	if _, err := m.CreateRoom(viewer, CreateParams{UserName: "不正", AgentCount: 5, Mode: "unknown"}); err != ErrInvalidInput {
+		t.Fatalf("不正な参加方法でルームを作成できました: %v", err)
+	}
+	if _, err := m.Join(r, viewer, "観戦者", "spectate", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateRoom(viewer, CreateParams{UserName: "別室の名前", AgentCount: 5}); err != nil {
+		t.Fatal(err)
+	}
+	for range r.AgentCnt - 1 {
+		other, _ := m.GetOrCreateSession("")
+		if _, err := m.Join(r, other, "友達", "participate", "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.Join(r, viewer, "参加失敗", "participate", "", "", ""); err != ErrRoomFull {
+		t.Fatalf("満室での参加結果が不正です: %v", err)
+	}
+	v := r.Project(viewer)["viewer"].(map[string]any)
+	if v["user_name"] != "観戦者" || v["own_seat"] != "" || viewer.Name() != "別室の名前" {
+		t.Fatalf("他のルームへの参加や失敗した操作で名前・席が変わりました: %v", v)
+	}
+}

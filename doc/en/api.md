@@ -70,7 +70,8 @@ When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`serv
 | `POST /api/v1/rooms/quick-join` | Join or create a public room |
 | `POST /api/v1/rooms/{id}/perspective` | Choose a perspective after death |
 | `POST /api/v1/rooms/{id}/join` | Join a room (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`; mode=participate reserves a seat) |
-| `POST /api/v1/rooms/{id}/leave` | Leave while the room is waiting |
+| `POST /api/v1/rooms/{id}/leave` | Leave a waiting room or hand over your seat during play |
+| `PUT /api/v1/rooms/{id}/avatar` | Update your own seat’s photo and expression |
 | `POST /api/v1/rooms/{id}/close` | The host closes the room |
 | `POST /api/v1/rooms/{id}/start` | The host starts the game (all seats must have an agent connected) |
 | `POST /api/v1/rooms/{id}/claim` | Legacy key phrase verification (body: `phrase`; not needed in the Web UI) |
@@ -87,6 +88,8 @@ When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`serv
 The `progress` field in `GET /api/v1/rooms/{id}` contains public game progress. `phase` is one of `waiting`, `day_discussion`, `day_vote`, `night`, or `finished`; `revision` increments whenever progress changes. `active_public_turn` is set only while a sequential daytime public TALK response is pending and is `null` otherwise. Its value contains `turn_id`, `agent_idx`, `state: "waiting"`, and `deadline_at: null`. The server has no authoritative deadline to project. Freeform chat and night actors or secret subphases are not exposed as a single pending turn.
 
 SSE sends a `room` notice when progress changes, even if the history `seq` does not. When the visibility of existing history changes, such as votes revealed on the following day, refetch `GET /history` without a cursor after a day, status, or viewpoint update. A cursor only returns events with a newer seq.
+
+If the server cannot read a saved replay, it returns HTTP 503. Retry with the same cursor after recovery. During a spoiler-free replay, the progress bar, scene selector and sound cues omit private actions until the results are shown.
 
 ### Public rooms and quick join
 
@@ -110,6 +113,8 @@ After a game starts, a seat owner sees their own agent's role and private inform
 
 Completed and aborted matches retain publicly viewable events and seat information as JSON for 30 days. Private consultations, connection tokens, key phrases, and cookies are never archived. Match pages and histories survive a restart; running matches and private consultations do not. Only the summary is loaded at startup; event bodies are loaded when a history or match page is opened. Set `AIWOLF_REPLAY_DIR` to choose the storage path (default `./data/room-replays`). Docker Compose mounts a persistent volume at `/data`. Expired files are removed at startup or when rooms are accessed.
 
+Requests sent to the match logger omit `owner_messages`, `key_phrase` and `viewer_url`. For extended replies, the logger receives the `response` text. The private `note` goes to the owner notification channel only.
+
 When execution or attack confirms a death, the seat status, owner perspective, and advice permission update with that event. A successfully guarded agent remains alive.
 
 The following exceptions apply to visibility during a game.
@@ -122,7 +127,7 @@ The following exceptions apply to visibility during a game.
 
 - A waiting room closes one hour after creation. A room with a rental AI seat closes ten minutes after its first rental reservation (re-reserving does not extend it, and no new rental can be reserved after that deadline). Closing discards invitation tokens, disconnects agents, and sets `abort_reason`. Closed rooms are removed five minutes later.
 - Leaving a seat revokes its invitation token; the next user gets a new one. Agents cannot connect to a seat nobody owns.
-- Room creation is limited to 30 per ten minutes per client IP (429 when exceeded). `X-Forwarded-For` is not consulted, so **behind a reverse proxy all users share this limit**. Add a per-IP limit in the proxy if needed.
+- Room creation is limited to 30 per ten minutes per client IP (429 when exceeded). The server ignores `X-Forwarded-For`. Clients behind a proxy share this limit by default. You can configure trusted [Cloudflare Tunnel](cloudflare.md) peers for per-client limits.
 - At most 100 waiting or running rooms can exist, and each user can host at most 5 of them (503). Each room accepts 100 event stream connections (429).
 - Advice is limited to 1000 characters per message, 5 messages per minute and 50 per match for each seat (429). A rental AI keeps the newest 10 unread messages (4000 characters in total) until it generates a response successfully.
 - A session that belongs to no room is discarded after 24 idle hours. When 10000 sessions exist, the oldest ones that belong to no room are discarded.
@@ -259,9 +264,17 @@ The event types are as follows. Note that the `event` values are Japanese string
 
 ## Player Kit and Invitation Settings
 
-`GET /api/v1/rooms/{id}/invite` returns `ws_url`, `mode` (`turn` / `freeform`), `kit_version`, `kit_path`, and `guide_text` only to the seat owner. Use `?download=1` to save it as `invite.json`. Responses use `Cache-Control: no-store`.
-The public URL prefers `server.web_socket.public_url`; it is not inferred from the web domain or TLS termination.
-`GET /downloads/aiwolf-player-0.2.1.zip` serves the CLI and SKILL without credentials or authentication. `GET /downloads/aiwolf-player.zip` serves the current version. `GET /agent/SKILL.md` and `GET /agent/GUIDE.md` serve the instructions. See the [player kit guide](/doc/en/agent-kit.md).
+`GET /api/v1/rooms/{id}/invite` returns `ws_url`, the human-facing `viewer_url`, `mode` (`turn` / `freeform`), `kit_version`, `kit_path`, and `guide_text` only to the seat owner. Use `?download=1` to save it as `invite.json`. Responses use `Cache-Control: no-store`.
+
+For production, set `server.web_socket.public_url` for agent WSS and `server.web.public_url` for the human-facing HTTPS origin. Without these options, development links use the request Host and local settings.
+
+`GET /downloads/aiwolf-player-0.3.0.zip` serves the CLI and SKILL without credentials or authentication. `GET /downloads/aiwolf-player.zip` serves the current version. `GET /agent/SKILL.md` and `GET /agent/GUIDE.md` serve the instructions. See the [player kit guide](/doc/en/agent-kit.md).
+
+## Photos and expressions
+
+While waiting, send `{"expression":"smile","photo":"data:image/jpeg;base64,…"}` to `PUT /api/v1/rooms/{id}/avatar` for your own seat. Omitted fields stay unchanged. Send `{"photo":""}` to withdraw the photo. Withdrawal is the only edit available during play. Expressions use the [extended response](protocol.md) values.
+
+The Web UI crops JPEG, PNG and WebP files up to 12 MiB locally to a 192px square. The API takes square JPEG or PNG images 1–256px across and enforces a 64 KiB request limit. The server re-encodes the image and exposes `avatar_url` to players and spectators. Leaving, room closure or game completion removes the photo. Only expressions are kept for replays.
 
 ## Rental AI
 
@@ -284,3 +297,26 @@ Seats can run an agent hosted by the server's OpenAI API key. Players only enter
   2. Determine today's spend from the backup file and the OpenAI usage page.
   3. Replace `rental-usage.json` with `{"day":"YYYY-MM-DD","spent_usd":<today's spend>}` (`day` is the date in JST).
   4. Start the server.
+
+## Personal results and device recovery
+
+Web rooms require no sign-up. Results are associated with a one-year HttpOnly browser cookie and stored under `AIWOLF_DATA_DIR/players` (default `data/players`). Win, loss and substitution counts and credential hashes outlive the 30-day replay retention period. Names and photos are never used to identify players. Only one server instance may write this directory.
+
+| Method and path | Operation |
+| --- | --- |
+| `GET /api/v1/profile` | Your `games`, `wins`, `losses`, `win_rate` (percentage to one decimal, null before the first result), `substituted`, `has_recovery`, `has_stats_key` |
+| `POST /api/v1/profile/recovery` | Send `{}` to get a human-only `recovery_code`. Invalidates the previous code. |
+| `POST /api/v1/profile/restore` | Send `{"code":"…"}` to recover results and get a cookie and a replacement `recovery_code`. Consumes the old code. |
+| `POST /api/v1/profile/stats-key` | Send `{"enabled":true}` to issue or rotate a read-only `stats_key`. Set false to revoke it. |
+
+Send JSON from the same origin for updates. Codes and keys are only shown when issued. Keep your recovery code in a safe place before clearing cookies. The last eight devices retain access. Recovery does not merge records or grant control over a seat on the original device. Finish or leave active rooms before switching. If this device has results, first issue a recovery code for them.
+
+Your own seat counts once, including a rental seat. The winning team determines the result. The possessed belongs to the werewolf team. Spectators, extra rental seats and unfinished games do not count. Substitutions are excluded from the win rate. To share results with an AI, give it only the read-only key described in the [agent API](agent-api.md).
+
+## Substitution during a match
+
+In a Web room, a living external agent hands over its role and turn order if it disconnects, misses a required reply deadline (`action` plus `acceptable`), or its owner exits via `POST /api/v1/rooms/{id}/leave`. Matches continue even when the host leaves. Closing a viewer tab alone does not trigger a handover. Agents may still reconnect in the waiting room. Contest connections are unaffected.
+
+A handover lasts until the match ends. The owner may watch but cannot reconnect, reissue invitations or send advice to the replacement. Only the owner sees the seat's `substitute` field during play. It appears in the completed replay. Rental replacements (`rental`) share the three-worker limit and the spending budget with regular rentals. They receive only the game information available to that seat. Connection secrets, private advice and photos are excluded.
+
+If rentals are at capacity or unavailable, or a rental seat itself disconnects, a server-side replacement (`local`) ends speech and selects living targets for votes and role actions. Disconnection during group chat ends speech for that phase and hands over required actions such as votes. Disconnections after death do not count as substitutions.

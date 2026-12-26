@@ -66,21 +66,23 @@ type GameSnapshot struct {
 
 // TalkはAgentを値で内包しConnection/msgChanを露出するため、observerへはこのビューを渡す。
 type TalkView struct {
-	Idx   int
-	Day   int
-	Turn  int
-	Agent AgentView
-	Text  string
-	Time  time.Time
+	Idx        int
+	Day        int
+	Turn       int
+	Agent      AgentView
+	Text       string
+	Expression string
+	Time       time.Time
 }
 
 func (t Talk) View() TalkView {
 	return TalkView{
-		Idx:   t.Idx,
-		Day:   t.Day,
-		Turn:  t.Turn,
-		Agent: t.Agent.View(),
-		Text:  t.Text,
-		Time:  t.Time,
+		Idx:        t.Idx,
+		Day:        t.Day,
+		Turn:       t.Turn,
+		Agent:      t.Agent.View(),
+		Text:       t.Text,
+		Expression: t.Expression,
+		Time:       t.Time,
 	}
 }

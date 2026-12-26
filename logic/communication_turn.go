@@ -25,9 +25,10 @@ func (s *CommunicationSession) runTurnBased() {
 				turnID = s.game.nextPublicTurnID()
 				s.game.obs.OnPublicTurnStart(s.game.id, model.PublicTurnView{TurnID: turnID, AgentIdx: agent.Idx})
 			}
-			text := s.game.getTalkWhisperText(agent, s.request)
+			text, expression := s.game.getTalkWhisperText(agent, s.request)
 
 			talk := s.buildTalk(agent, text, i, time.Now())
+			talk.SetExpression(s.request, expression)
 			s.appendTalk(talk)
 			if talk.Text != model.T_OVER {
 				cnt = true
@@ -44,8 +45,8 @@ func (s *CommunicationSession) runTurnBased() {
 	}
 }
 
-func (g *Game) getTalkWhisperText(agent *model.Agent, request model.Request) string {
-	text, err := g.requestToAgent(agent, request)
+func (g *Game) getTalkWhisperText(agent *model.Agent, request model.Request) (string, string) {
+	text, expression, err := g.requestWithExpression(agent, request)
 	if text == model.T_FORCE_SKIP {
 		text = model.T_SKIP
 		slog.Warn("クライアントから強制スキップが指定されたため、発言をスキップに置換しました", "id", g.id, "agent", agent.String())
@@ -54,5 +55,5 @@ func (g *Game) getTalkWhisperText(agent *model.Agent, request model.Request) str
 		text = model.T_FORCE_SKIP
 		slog.Warn("リクエストの送受信に失敗したため、発言をスキップに置換しました", "id", g.id, "agent", agent.String())
 	}
-	return text
+	return text, expression
 }

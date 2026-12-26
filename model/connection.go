@@ -38,11 +38,13 @@ var PongTimeout = 75 * time.Second
 // SeatContext はルーム参加席と接続を結びつけるメタ情報。
 // Webモードの /ws?seat_token=... で接続したエージェントにのみ設定される。
 type SeatContext struct {
-	RoomID    string
-	SeatID    string
-	BotName   string
-	KeyPhrase string
-	Inbox     *OwnerInbox
+	RoomID       string
+	SeatID       string
+	BotName      string
+	KeyPhrase    string
+	Inbox        *OwnerInbox
+	ViewerURL    string
+	OnDisconnect func() Responder `json:"-"`
 }
 
 // OwnerInbox は人間ユーザーからの助言を詰む箱。
@@ -173,14 +175,15 @@ func newConnection(conn *websocket.Conn, header *http.Header, webRoom bool) (*Co
 	}
 	// 待機中の半開き接続を検出するため、Pong期限つきで定期Pingを送る。
 	// 思考中はPongを返せない同期型エージェントがいるため、ゲーム開始時にこの監視は外す。
-	conn.SetReadDeadline(time.Now().Add(PongTimeout))
+	pongTimeout := PongTimeout
+	conn.SetReadDeadline(time.Now().Add(pongTimeout))
 	conn.SetPongHandler(func(string) error {
 		connection.keepalive.mu.Lock()
 		defer connection.keepalive.mu.Unlock()
 		if connection.keepalive.stopped {
 			return nil
 		}
-		return conn.SetReadDeadline(time.Now().Add(PongTimeout))
+		return conn.SetReadDeadline(time.Now().Add(pongTimeout))
 	})
 	// 開始待ちにも Ping を読み、Pong を返す。ゲーム開始後も同じ読み手を使う。
 	go connection.readMessages()
@@ -191,6 +194,8 @@ func newConnection(conn *websocket.Conn, header *http.Header, webRoom bool) (*Co
 }
 
 func (c *Connection) readMessages() {
+	// 読み取り期限が切れてもTCP接続自体は残るため、相手にも切断を知らせる。
+	defer c.Conn.Close()
 	readLoop(c.Conn, c.ready, c.messages, c.errVal, c.done)
 }
 

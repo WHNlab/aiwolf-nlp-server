@@ -1,3 +1,4 @@
+import { avatarHtml, expressions } from './avatar.js?v=__ASSET_VERSION__';
 // AI人狼バトル！ — テーブル観戦ステージ (doc/ja/tabletop-ui-design.md)
 // main は #game-stage に stageHtml() の返り値を innerHTML で流し込み、
 // 席ボタンの [data-seat-id] クリック委譲で参加者詳細を開く。
@@ -257,7 +258,7 @@ export function stageHtml(room, events = [], options = {}) {
     const { idx, text: num } = seatNum(s, i);
     const color = PALETTE[(idx != null ? idx - 1 : i) % PALETTE.length];
     const name = seatName(s) || 'AI';
-    const short = name.length > 9 ? `${name.slice(0, 8)}…` : name;
+    const short = [...name].length > 9 ? `${[...name].slice(0, 8).join('')}…` : name;
     const isMine = s.is_mine === true || (ownId && s.seat_id === ownId);
     const isDead = s.alive === false;
     const isLatest = idx != null && idx === latest;
@@ -279,6 +280,8 @@ export function stageHtml(room, events = [], options = {}) {
     if (isDead) aria.push('死亡');
     if (isPending) aria.push(pendingWord);
     if (isLatest) aria.push('最新の発言者');
+    const showFace = s.avatar_url || Object.hasOwn(expressions,s.expression);
+    if (showFace) aria.push('表情 ' + (expressions[s.expression] || expressions.neutral));
     if (roleJa) aria.push(`役職 ${roleJa}`);
 
     const style = [
@@ -300,7 +303,7 @@ export function stageHtml(room, events = [], options = {}) {
 
     return `<li class="${cls.join(' ')} ${fx.join(' ')}" data-side="${side}" style="${style.join(';')}">
       <button type="button" class="tt-seat-btn" data-seat-id="${esc(s.seat_id)}"${idx != null ? ` data-agent-idx="${idx}"` : ''} aria-label="${esc(aria.join('、'))}">
-        <span class="tt-robot${flip ? ' tt-flip' : ''}">${ring}${robotSvg(view)}</span>
+        <span class="tt-robot${flip && !showFace ? ' tt-flip' : ''}">${ring}${robotSvg(showFace ? 'front' : view)}${showFace ? avatarHtml(s) : ''}</span>
         ${ribbon}
         <span class="tt-plate"><span class="tt-num">${num}</span><span class="tt-name">${esc(short)}</span></span>
         ${extra}
@@ -320,7 +323,7 @@ export function stageHtml(room, events = [], options = {}) {
     const ps = pendingIdx != null ? byIdx.get(pendingIdx) : null;
     const pn = ps ? seatNum(ps, seats.indexOf(ps)).text : '';
     const pnm = ps ? seatName(ps) : '';
-    chips.push(`<span class="tt-chip tt-chip-wait">${IC.think}<span>${pendingWord}${pn ? ` ${pn}` : ''}${pnm ? ` ${esc(pnm.length > 9 ? `${pnm.slice(0, 8)}…` : pnm)}` : ''}</span></span>`);
+    chips.push(`<span class="tt-chip tt-chip-wait">${IC.think}<span>${pendingWord}${pn ? ` ${pn}` : ''}${pnm ? ` ${esc([...pnm].length > 9 ? `${[...pnm].slice(0, 8).join('')}…` : pnm)}` : ''}</span></span>`);
   }
   if (!connected) chips.push('<span class="tt-chip tt-chip-off">更新待ち</span>');
 

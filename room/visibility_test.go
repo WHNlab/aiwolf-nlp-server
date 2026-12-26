@@ -150,7 +150,7 @@ func TestDeathPerspectiveHistoryAndStream(t *testing.T) {
 			r.Seats[1].Role = "WEREWOLF"
 			secret := func() {
 				g.append(&Event{Type: "whisper", RoleOnly: "WEREWOLF"})
-				g.append(&Event{Type: "medium_result", OnlyIdx: g.idxOfRole("MEDIUM")})
+				g.append(&Event{Type: "medium_result", OnlyIdx: r.idxOfRole("MEDIUM")})
 			}
 			secret()
 			g.OnExecute("", 1, &model.AgentView{Idx: 1}, model.GameState{})

@@ -9,6 +9,7 @@ import (
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/logic"
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
+	"github.com/aiwolfdial/aiwolf-nlp-server/store"
 )
 
 // Status は部屋のライフサイクル。
@@ -41,6 +42,8 @@ var (
 	ErrRoomFull          = errors.New("参加枠が埋まっています")
 	ErrAlreadyStarted    = errors.New("ゲームは既に開始されています")
 	ErrNotRunning        = errors.New("ゲームが進行中ではありません")
+	ErrReplayUnavailable = errors.New("対戦記録を読み込めません。時間をおいて再試行してください")
+	ErrDuplicatePlayer   = errors.New("同じ戦績の別の端末がすでに参加しています")
 	ErrNotReady          = errors.New("まだ開始できません")
 	ErrNotHost           = errors.New("ホストのみ実行できます")
 	ErrNotAllowed        = errors.New("権限がありません")
@@ -71,21 +74,28 @@ const (
 
 // Seat はAIが座る席。SeatContext経由で接続と結びつく。
 type Seat struct {
-	ID        string
-	UserID    string // 席を予約した人間。観戦のみの部屋では空でもよい
-	ManagedBy string // 部屋主が追加したレンタル席。役職などの閲覧権は付与しない
-	UserName  string
-	Team      string // AIがNAME応答で名乗ったチーム名
-	Original  string
-	GameName  string // ゲーム開始後に割り当てられた表示名
-	Token     string // AI接続用の秘密トークン
-	KeyPhrase string // 旧クライアントとの互換用。Webでは席に紐づくセッションで視点を決める
-	Inbox     *model.OwnerInbox
-	Connected bool
-	Claimed   bool // 旧キーフレーズAPIとの互換用
-	AgentIdx  int  // ゲーム開始後のidx。未割当は0
-	Alive     bool
-	Role      string // ゲーム開始後の役職（投影用）
+	ID          string
+	UserID      string // 席を予約した人間。観戦のみの部屋では空でもよい
+	ManagedBy   string // 部屋主が追加したレンタル席。役職などの閲覧権は付与しない
+	UserName    string
+	Team        string // AIがNAME応答で名乗ったチーム名
+	Original    string
+	GameName    string // ゲーム開始後に割り当てられた表示名
+	Token       string // AI接続用の秘密トークン
+	KeyPhrase   string // 旧クライアントとの互換用。Webでは席に紐づくセッションで視点を決める
+	Inbox       *model.OwnerInbox
+	Connected   bool
+	Claimed     bool // 旧キーフレーズAPIとの互換用
+	AgentIdx    int  // ゲーム開始後のidx。未割当は0
+	Alive       bool
+	Role        string // ゲーム開始後の役職（投影用）
+	Expression  string
+	photo       []byte
+	photoID     string
+	player      store.PlayerRef
+	statsFailed bool
+	Substitute  string
+	responder   model.Responder
 	// レンタルAI用のメタ情報。Source=="rental" の席は内部ワーカーが接続する。
 	Source        string // "external"（既定）または "rental"
 	RentalName    string // ユーザーが付けたAI名
@@ -117,6 +127,7 @@ type Event struct {
 	FromIdx    *int      `json:"from_idx,omitempty"`
 	ToIdx      *int      `json:"to_idx,omitempty"`
 	Text       string    `json:"text,omitempty"`
+	Expression string    `json:"expression,omitempty"`
 	Guarded    *bool     `json:"guarded,omitempty"`
 	Result     string    `json:"result,omitempty"`
 	Team       string    `json:"team,omitempty"`
@@ -359,7 +370,7 @@ func (r *Room) project(sess *Session, private bool) map[string]any {
 	if sess != nil {
 		if seat := r.seatByUser(sess.UserID); seat != nil {
 			mySeatID = seat.ID
-			canConsult = r.Status == StatusRunning && seat.Alive
+			canConsult = r.Status == StatusRunning && seat.Alive && seat.Substitute == ""
 		}
 	}
 	seats := make([]map[string]any, 0, len(r.Seats))
@@ -374,6 +385,19 @@ func (r *Room) project(sess *Session, private bool) map[string]any {
 			"is_mine":    sess != nil && s.UserID == sess.UserID,
 			"is_managed": sess != nil && s.ManagedBy == sess.UserID,
 			"source":     s.Source,
+		}
+		// 公開中に交代した時刻を漏らすと、夜の行動から役職を推測できてしまう。
+		if s.Substitute != "" && (r.Status != StatusRunning || sess != nil && s.UserID == sess.UserID) {
+			entry["substitute"] = s.Substitute
+		}
+		if sess != nil && sess.UserID == s.UserID && s.statsFailed {
+			entry["stats_failed"] = true
+		}
+		if s.Expression != "" {
+			entry["expression"] = s.Expression
+		}
+		if s.photoID != "" {
+			entry["avatar_url"] = "/api/v1/rooms/" + r.ID + "/avatars/" + s.ID + "/" + s.photoID
 		}
 		if s.Source == "rental" {
 			entry["rental_name"] = s.RentalName
@@ -430,6 +454,12 @@ func (r *Room) project(sess *Session, private bool) map[string]any {
 		},
 		"viewer": r.viewerMap(sess, isHost, mode, claimable, canConsult, mySeatID),
 	}
+	if r.Status == StatusWaiting {
+		out["waiting_deadline"] = r.deadlineLocked()
+		if r.manager != nil {
+			out["server_time"] = r.manager.clock()
+		}
+	}
 	if private {
 		out["private_agent"] = r.privateViewLocked(sess)
 	}
@@ -476,7 +506,11 @@ func (r *Room) viewerMap(sess *Session, isHost bool, mode ViewMode, claimable, c
 			v["can_switch_perspective"] = r.Status == StatusRunning && !seat.Alive
 		}
 		v["user_id"] = sess.UserID
-		v["user_name"] = sess.Name()
+		if member := r.Members[sess.UserID]; member != nil {
+			v["user_name"] = member.Name
+		} else {
+			v["user_name"] = sess.Name()
+		}
 	}
 	return v
 }
@@ -520,7 +554,9 @@ func (r *Room) privateViewLocked(sess *Session) map[string]any {
 	if seat == nil || r.Status == StatusWaiting || r.Status == StatusStarting {
 		return nil
 	}
-	r.ensureEventsLocked()
+	if err := r.ensureEventsLocked(); err != nil {
+		return nil
+	}
 	out := map[string]any{
 		"agent_idx": seat.AgentIdx,
 		"role":      seat.Role,
@@ -597,7 +633,7 @@ func (r *Room) judgeResults(kind string, seat *Seat) []map[string]any {
 
 // InviteFor は呼び出し者の席にAIを接続するための情報を返す。
 // 席を持たない閲覧者には nil を返す。トークンは接続に必要な秘密情報。
-func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
+func (r *Room) InviteFor(sess *Session, wsBase, webOrigin string) map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if sess == nil {
@@ -607,13 +643,14 @@ func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
 	if seat == nil {
 		return nil
 	}
-	if seat.Source == "rental" {
+	if seat.Source == "rental" || seat.Substitute != "" || r.Status != StatusWaiting {
 		// レンタル席はサーバ内ワーカーが制御するため、接続情報は提供しない。
 		return nil
 	}
+	viewerURL := webOrigin + "/#/rooms/" + r.ID
 	url := wsBase + "?room_id=" + r.ID + "&seat_token=" + seat.Token
 	mode := r.modeName()
-	config, _ := json.MarshalIndent(map[string]any{"ws_url": url, "room_id": r.ID, "mode": mode}, "", "  ")
+	config, _ := json.MarshalIndent(map[string]any{"ws_url": url, "room_id": r.ID, "mode": mode, "viewer_url": viewerURL}, "", "  ")
 	guide := "人狼参加キットを展開し、SKILL.mdの手順で参加してください。追加のLLM APIキーは不要です。\n" +
 		"以下をinvite.jsonとして保存してください（この席の所有者とAIだけで扱う秘密情報です）。\n" + string(config) + "\n\n" +
 		"CLIの--nameに1〜6文字のBot名（チーム名）を指定して接続し、ホストの開始を待ってください。この名前が試合にも表示されます。\n" +
@@ -624,8 +661,10 @@ func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
 	if mode != "turn" {
 		guide = "この部屋はグループチャット方式です。参加キット初版はターン制専用のため利用できません。対応するエージェントを接続してください。\n接続先: " + url
 	}
+	guide = "接続後、依頼者には人間向けの観戦URL " + viewerURL + " だけを知らせてください。接続情報を公開しないでください。\n" + guide
 	return map[string]any{
 		"room_id":    r.ID,
+		"viewer_url": viewerURL,
 		"seat_id":    seat.ID,
 		"ws_url":     url,
 		"mode":       mode,
@@ -636,17 +675,17 @@ func (r *Room) InviteFor(sess *Session, wsBase string) map[string]any {
 }
 
 // AgentSeat は招待の発行・引き換え時に所有権を確認する。観戦情報は渡さない。
-func (r *Room) AgentSeat(sess *Session) (string, map[string]any) {
+func (r *Room) AgentSeat(sess *Session) (token string, rules map[string]any, waiting bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if sess == nil || (r.Status != StatusWaiting && r.Status != StatusStarting && r.Status != StatusRunning) {
-		return "", nil
+		return "", nil, false
 	}
 	seat := r.seatByUser(sess.UserID)
-	if seat == nil || seat.Source == "rental" {
-		return "", nil
+	if seat == nil || seat.Source == "rental" || seat.Substitute != "" {
+		return "", nil, false
 	}
-	return seat.Token, map[string]any{"mode": r.modeName(), "agent_count": r.AgentCnt, "role_num_map": r.roleMap()}
+	return seat.Token, map[string]any{"mode": r.modeName(), "agent_count": r.AgentCnt, "role_num_map": r.roleMap()}, r.Status == StatusWaiting
 }
 
 // 死亡直前の最後のseqを保存し、翌朝の状態通知で境界を進めない。

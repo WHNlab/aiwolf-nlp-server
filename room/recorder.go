@@ -19,6 +19,10 @@ type gameRecorder struct {
 func (g *gameRecorder) append(e *Event) {
 	g.room.mu.Lock()
 	defer g.room.mu.Unlock()
+	g.appendLocked(e)
+}
+
+func (g *gameRecorder) appendLocked(e *Event) {
 	g.room.appendEvent(e)
 	g.manager.broadcastEventLocked(g.room, e)
 }
@@ -117,11 +121,18 @@ func (g *gameRecorder) OnResult(id string, day int, villagers int, werewolves in
 
 func (g *gameRecorder) OnTalk(id string, day int, request model.Request, talk model.TalkView, voiceID *int, state model.GameState) {
 	e := &Event{Type: "talk", Day: day, Text: talk.Text, FromIdx: intPtr(talk.Agent.Idx)}
+	g.room.mu.Lock()
+	defer g.room.mu.Unlock()
 	if request == model.R_WHISPER {
 		e.Type = "whisper"
 		e.RoleOnly = "WEREWOLF"
+	} else if seat := g.room.seatByIdx(talk.Agent.Idx); seat != nil {
+		if model.ValidExpression(talk.Expression) {
+			seat.Expression = talk.Expression
+		}
+		e.Expression = seat.Expression
 	}
-	g.append(e)
+	g.appendLocked(e)
 }
 
 func (g *gameRecorder) OnVote(id string, day int, agent model.AgentView, target model.AgentView, state model.GameState) {
@@ -140,18 +151,20 @@ func (g *gameRecorder) OnAttackVote(id string, day int, agent model.AgentView, t
 }
 
 func (g *gameRecorder) OnExecute(id string, day int, executed *model.AgentView, state model.GameState) {
+	g.room.mu.Lock()
+	defer g.room.mu.Unlock()
 	e := &Event{Type: "execute", Day: day}
 	if executed != nil {
-		g.markDead(executed.Idx)
+		g.markDeadLocked(executed.Idx)
 		e.ToIdx = intPtr(executed.Idx)
 		e.Text = "追放されました"
-		g.append(e)
+		g.appendLocked(e)
 		// 霊媒結果は霊媒師本人への通知情報。霊媒師がいない村では空配列となり、神視点・終了後にしか見えない。
-		g.append(&Event{Type: "medium_result", Day: day, ToIdx: intPtr(executed.Idx), Result: roleSpecies(executed.Role), OnlyIdx: g.idxOfRole("MEDIUM")})
+		g.appendLocked(&Event{Type: "medium_result", Day: day, ToIdx: intPtr(executed.Idx), Result: roleSpecies(executed.Role), OnlyIdx: g.room.idxOfRole("MEDIUM")})
 		return
 	}
 	e.Text = "追放者なし"
-	g.append(e)
+	g.appendLocked(e)
 }
 
 func (g *gameRecorder) OnDivine(id string, day int, agent model.AgentView, target model.AgentView, state model.GameState) {
@@ -163,10 +176,12 @@ func (g *gameRecorder) OnGuard(id string, day int, agent model.AgentView, target
 }
 
 func (g *gameRecorder) OnAttack(id string, day int, attacked *model.AgentView, guarded bool, state model.GameState) {
+	g.room.mu.Lock()
+	defer g.room.mu.Unlock()
 	e := &Event{Type: "attack", Day: day, Guarded: &guarded}
 	if attacked != nil {
 		if !guarded {
-			g.markDead(attacked.Idx)
+			g.markDeadLocked(attacked.Idx)
 		}
 		e.ToIdx = intPtr(attacked.Idx)
 		e.Text = "襲撃されました"
@@ -177,13 +192,11 @@ func (g *gameRecorder) OnAttack(id string, day int, attacked *model.AgentView, g
 		e.Text = "襲撃は防がれました"
 		e.TargetSecret = true
 	}
-	g.append(e)
+	g.appendLocked(e)
 }
 
 // 公開された死亡と視点を同時に更新し、次の朝まで助言できる状態を残さない。
-func (g *gameRecorder) markDead(idx int) {
-	g.room.mu.Lock()
-	defer g.room.mu.Unlock()
+func (g *gameRecorder) markDeadLocked(idx int) {
 	if seat := g.room.seatByIdx(idx); seat != nil {
 		seat.die(g.room.seq)
 	}
@@ -199,9 +212,9 @@ func (g *gameRecorder) OnPhase(id string, request model.Request) {
 
 func intPtr(v int) *int { return &v }
 
-func (g *gameRecorder) idxOfRole(role string) []int {
+func (r *Room) idxOfRole(role string) []int {
 	out := []int{}
-	for _, s := range g.room.Seats {
+	for _, s := range r.Seats {
 		if s.Role == role {
 			out = append(out, s.AgentIdx)
 		}

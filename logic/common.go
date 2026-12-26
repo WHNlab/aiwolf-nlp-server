@@ -125,6 +125,11 @@ func (g *Game) buildInfo(agent *model.Agent) model.Info {
 }
 
 func (g *Game) requestToAgent(agent *model.Agent, request model.Request) (string, error) {
+	text, _, err := g.requestWithExpression(agent, request)
+	return text, err
+}
+
+func (g *Game) requestWithExpression(agent *model.Agent, request model.Request) (string, string, error) {
 	info := g.buildInfo(agent)
 	var packet model.Packet
 	switch request {
@@ -135,6 +140,7 @@ func (g *Game) requestToAgent(agent *model.Agent, request model.Request) (string
 		packet = model.Packet{Request: &request, Info: &info, Setting: g.setting.Snapshot()}
 		if request == model.R_INITIALIZE {
 			packet.Info.Profile = agent.ProfileDescription
+			packet.Info.ViewerURL = agent.ViewerURL
 		}
 	case model.R_VOTE, model.R_DIVINE, model.R_GUARD:
 		packet = model.Packet{Request: &request, Info: &info}
@@ -153,40 +159,52 @@ func (g *Game) requestToAgent(agent *model.Agent, request model.Request) (string
 		info.RoleMap = util.GetRoleMap(g.agents)
 		packet = model.Packet{Request: &request, Info: &info}
 	default:
-		return "", errors.New("一致するリクエストがありません")
+		return "", "", errors.New("一致するリクエストがありません")
 	}
-	reqBytes, _ := json.Marshal(packet)
-	g.obs.OnRequest(g.id, agent.View(), reqBytes)
+	g.obs.OnRequest(g.id, agent.View(), observerRequest(packet))
 	resp, err := agent.SendPacket(packet, g.ruleset.ActionTimeout(), g.ruleset.ResponseTimeout(), g.ruleset.AcceptableTimeout())
-	g.obs.OnResponse(g.id, agent.View(), resp, err)
+	// 個別相談を記録用の応答から分離し、メモは所有者用の通知だけへ送る。
+	text, note, expression := parseAgentResponse(resp)
+	g.obs.OnResponse(g.id, agent.View(), text, err)
 	if err != nil {
-		return resp, err
+		return text, "", err
 	}
-	// {"response","note"} 形式なら応答本文と所有者へのメモに分離する。
-	text, note := parseAgentResponse(resp)
 	if note != "" {
 		g.obs.OnOwnerMessage(g.id, g.currentDay, agent.View(), note)
 	}
-	return text, nil
+	return text, expression, nil
+}
+
+// 対戦ログには非公開ルームのURLや席の認証情報、本人とAIの相談を含めない。
+func observerRequest(packet model.Packet) json.RawMessage {
+	if packet.Info != nil {
+		info := *packet.Info
+		info.ViewerURL = ""
+		info.KeyPhrase = ""
+		info.OwnerMessages = nil
+		packet.Info = &info
+	}
+	data, _ := json.Marshal(packet)
+	return data
 }
 
 // parseAgentResponse は拡張応答 {"response": "...", "note": "..."} を受け付ける。
 // JSONオブジェクトが response か note のキーを1つでも持てば拡張形式とみなし、
 // response が欠落・null・空・文字列以外なら空の応答とする。
 // キー判定は encoding/json と同じ大文字小文字を区別しない一致に倣う。
-func parseAgentResponse(resp string) (text string, note string) {
+func parseAgentResponse(resp string) (text, note, expression string) {
 	trimmed := strings.TrimSpace(resp)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return resp, ""
+		return resp, "", ""
 	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(resp), &raw); err != nil {
-		return resp, ""
+		return resp, "", ""
 	}
 	responseRaw, hasResponse := findJSONKey(raw, "response")
 	noteRaw, hasNote := findJSONKey(raw, "note")
 	if !hasResponse && !hasNote {
-		return resp, ""
+		return resp, "", ""
 	}
 	// 型の合わないフィールドは無視し、noteが本文へ漏れないようにする
 	if hasResponse {
@@ -195,7 +213,12 @@ func parseAgentResponse(resp string) (text string, note string) {
 	if hasNote {
 		_ = json.Unmarshal(noteRaw, &note)
 	}
-	return text, note
+	if value, ok := findJSONKey(raw, "expression"); ok {
+		if json.Unmarshal(value, &expression) != nil || !model.ValidExpression(expression) {
+			expression = ""
+		}
+	}
+	return text, note, expression
 }
 
 // findJSONKey は完全一致を優先し、次に大文字小文字を区別しない一致を探す。

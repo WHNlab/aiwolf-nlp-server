@@ -20,16 +20,20 @@ func (s *FileMatchOptimizerStore) Load() ([]byte, error) {
 // Save は同一ディレクトリの一時ファイルに書き込んでから Rename し、
 // 途中停止で既存の履歴が途中で切れた状態にならないようにする。
 func (s *FileMatchOptimizerStore) Save(data []byte) error {
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	return saveAtomic(s.path, ".match_optimizer-*", data, 0755, 0644)
+}
+
+func saveAtomic(path, pattern string, data []byte, dirMode, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".match_optimizer-*")
+	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0644); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -44,5 +48,5 @@ func (s *FileMatchOptimizerStore) Save(data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), s.path)
+	return os.Rename(tmp.Name(), path)
 }

@@ -1,9 +1,10 @@
+import { avatarHtml } from './avatar.js?v=__ASSET_VERSION__';
 import { notice, resultHtml } from './effects.js?v=__ASSET_VERSION__';
 import { updateViewBadge, viewBadge, $, app, state, toast, roleLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { stageHtml } from './tabletop.js?v=__ASSET_VERSION__';
 import { HistoryDrawer } from './history.js?v=__ASSET_VERSION__';
-import { REPLAYABLE_STATUS, visibleTimeline, replayFrame, scenes, newerCount, phaseAt, bannerText, replayDelayFor, resumePosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
-import { receipt, resultLabel, teamLabel } from './lobby.js?v=__ASSET_VERSION__';
+import { REPLAYABLE_STATUS, visibleTimeline, replayTimeline, replayFrame, scenes, newerCount, phaseAt, bannerText, replayDelayFor, resumePosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
+import { receipt, resultLabel, teamLabel, shareUrl, roomUrl } from './lobby.js?v=__ASSET_VERSION__';
 import { rightPanelHtml, bindOwner } from './owner.js?v=__ASSET_VERSION__';
 import { play, eventCue } from './sound.js?v=__ASSET_VERSION__';
 import { seatListHtml } from './seats.js?v=__ASSET_VERSION__';
@@ -11,7 +12,7 @@ function eventHtml(e) {
   const who = seatNameOf(e.from_idx);
   const to = seatNameOf(e.to_idx);
   switch (e.type) {
-    case 'talk': return `<div class="talk-entry"><div class="avatar">${escapeHtml(initialOf(who))}</div>
+    case 'talk': return `<div class="talk-entry">${avatarHtml(matchUI.viewRoom.seats.find(s=>s.agent_idx===e.from_idx),e.expression || 'neutral')}
       <div class="body"><div class="talk-meta"><span class="talk-name">${escapeHtml(who)}</span></div>
       <div class="talk-text">${escapeHtml(displayTalkText(e.text))}</div>${speechButtons(e)}</div></div>`;
     case 'whisper': return `<div class="talk-entry event-whisper"><div class="avatar">🐺</div>
@@ -45,7 +46,7 @@ function seatNameOf(idx) {
   return s ? (s.game_name || s.team_name || s.user_name || `Agent${idx}`) : `Agent${idx}`;
 }
 
-function initialOf(name) { return (name || '?').slice(0, 2); }
+
 
 export let matchUI = null;
 export function destroyMatch() {
@@ -109,12 +110,13 @@ export function renderMatch(data, hasNewEvents = false, previousRoom = null, mod
     app.onclick = handleMatchClick;
   }
   const ui = matchUI;
-  const timeline = visibleTimeline(state.events);
+  const replayable = REPLAYABLE_STATUS.includes(data.status);
+  const allEvents = visibleTimeline(state.events);
+  const timeline = replayable ? replayTimeline(allEvents,ui.god) : allEvents;
   ui.pos = resumePosition(ui.timeline, ui.pos, timeline, data.status);
   ui.timeline = timeline;
   ui.total = timeline.length;
 
-  const replayable = REPLAYABLE_STATUS.includes(data.status);
   if (endedWhileWatching(ui.status, data.status)) {
     clearTimeout(ui.liveTimer);
     ui.liveTimer = null;
@@ -122,7 +124,7 @@ export function renderMatch(data, hasNewEvents = false, previousRoom = null, mod
     ui.pos = ui.total;
     ui.pin = null;
   }
-  const { room: view, events } = replayable ? replayFrame(data,timeline,ui.pos,ui.god) : {room:data,events:timeline.slice(0,ui.pos)};
+  const { room: view, events } = replayable ? replayFrame(data,timeline,ui.pos,ui.god,allEvents) : {room:data,events:timeline.slice(0,ui.pos)};
   ui.viewEvents = events;
   ui.viewRoom = view;
   updateViewBadge(view.viewer);
@@ -272,7 +274,7 @@ function updateReplayBar(ui, data) {
     ui.replayBarKey = 'bar';
     slot.innerHTML = `<div class="replay-bar paper" aria-label="対戦記録の再生">
       <button class="btn btn--small" data-action="reveal"></button>
-      <select aria-label="場面ジャンプ" id="jump"><option value="">場面ジャンプ</option>${scenes(ui.timeline).map(([label,pos]) => `<option value="${pos}">${label}</option>`).join('')}</select>
+      <select aria-label="場面ジャンプ" id="jump"></select>
       <div class="replay-status"><span class="replay-dot" aria-hidden="true"></span><span id="replay-label"></span></div>
       <input type="range" id="replay-range" min="0" max="${ui.total}" value="0" step="1" aria-label="再生位置">
       <div class="replay-controls">
@@ -289,6 +291,11 @@ function updateReplayBar(ui, data) {
     };
     slot.querySelector('#replay-range').addEventListener('input', e => replaySeek(ui, Number(e.target.value)));
     slot.querySelector('#replay-speed').addEventListener('change', e => { ui.replay.speed = Number(e.target.value) || 1; });
+  }
+  const sceneKey = `${ui.god}:${ui.total}`;
+  if (ui.sceneKey !== sceneKey) {
+    ui.sceneKey = sceneKey;
+    $('#jump').innerHTML = '<option value="">場面ジャンプ</option>' + scenes(ui.timeline).map(([label,pos]) => `<option value="${pos}">${escapeHtml(label)}</option>`).join('');
   }
   $('[data-action="reveal"]').textContent = ui.god ? '推理に戻る' : '★ 神視点に変更（ネタバレ）';
   const label = $('#replay-label');
@@ -326,20 +333,21 @@ function renderCurrentSpeech() {
   const pinned = events.find(e => e.seq === ui.pin);
   const latest = pinned || events.findLast(e => e.type === ui.channel);
   const count = pinned ? newerCount(events,pinned) : 0;
-  const key = JSON.stringify([latest, ui.channel, hasWhisper, ui.pin, count, ui.mode, ui.viewRoom.viewer.can_consult]);
+  const speaker = latest && ui.viewRoom.seats.find(s => s.agent_idx === latest.from_idx);
+  const key = JSON.stringify([latest, speaker?.avatar_url, ui.channel, hasWhisper, ui.pin, count, ui.mode, ui.viewRoom.viewer.can_consult]);
   if (key === ui.speechKey) return;
   const isNew = ui.speechKey !== '';
   ui.speechKey = key;
   const focus = document.activeElement?.dataset.action;
-  $('#current-speech').innerHTML = `<section class="paper current-speech ${ui.channel === 'whisper' ? 'event-whisper' : ''}" aria-label="最新の発言"><div class="speech-heading"><span class="speech-number">${latest ? String(latest.from_idx).padStart(2, '0') : '…'}</span><div><span class="speech-eyebrow">${pinned ? '固定中 · 卓と試合は進行します' : ui.channel === 'whisper' ? '🐺 人狼の囁き' : 'LATEST TALK · 最新の公開発言'}</span><h2>${latest ? escapeHtml(seatNameOf(latest.from_idx)) : '最初の発言を待っています'}</h2></div></div><p class="speech-text">${escapeHtml(latest ? displayTalkText(latest.text) : 'AIたちの会話が始まると、ここに届きます。')}</p><div class="speech-actions"><span class="field-hint">${latest ? `${latest.day}日目` : '発言・投票はAIが行います'}</span><div class="steps">${pinned ? `<button class="btn btn--primary" data-action="latest">最新へ ${count} 件</button>` : latest ? speechButtons(latest) : ''}${hasWhisper ? `<button class="btn btn--small" data-action="channel">${ui.channel === 'talk' ? '人狼の囁きへ' : '公開会話へ'}</button> ` : ''}${latest ? `<button class="btn btn--small" data-action="full-speech" data-seq="${Number(latest.seq)}">全文を読む ↗</button>` : ''}</div></div></section>`;
+  $('#current-speech').innerHTML = `<section class="paper current-speech ${ui.channel === 'whisper' ? 'event-whisper' : ''}" aria-label="最新の発言"><div class="speech-heading">${speaker ? avatarHtml(speaker, latest.expression || 'neutral') : ''}<span class="speech-number">${latest ? String(latest.from_idx).padStart(2, '0') : '…'}</span><div><span class="speech-eyebrow">${pinned ? '固定中 · 卓と試合は進行します' : ui.channel === 'whisper' ? '🐺 人狼の囁き' : 'LATEST TALK · 最新の公開発言'}</span><h2>${latest ? escapeHtml(seatNameOf(latest.from_idx)) : '最初の発言を待っています'}</h2></div></div><p class="speech-text">${escapeHtml(latest ? displayTalkText(latest.text) : 'AIたちの会話が始まると、ここに届きます。')}</p><div class="speech-actions"><span class="field-hint">${latest ? `${latest.day}日目` : '発言・投票はAIが行います'}</span><div class="steps">${pinned ? `<button class="btn btn--primary" data-action="latest">最新へ ${count} 件</button>` : latest ? speechButtons(latest) : ''}${hasWhisper ? `<button class="btn btn--small" data-action="channel">${ui.channel === 'talk' ? '人狼の囁きへ' : '公開会話へ'}</button> ` : ''}${latest ? `<button class="btn btn--small" data-action="full-speech" data-seq="${Number(latest.seq)}">全文を読む ↗</button>` : ''}</div></div></section>`;
   if (focus) [...$('#current-speech').querySelectorAll('[data-action]')].find(el => el.dataset.action === focus)?.focus({ preventScroll: true });
   $('#current-speech .current-speech')?.classList.toggle('is-new', isNew);
 }
 
 function updateOwnerPanel(data) {
   const ui = matchUI;
-  const ownerRental = data.seats.find(s => s.is_mine && s.source === 'rental');
-  const key = JSON.stringify([data.viewer, data.private_agent, data.status, data.seats.find(s => s.is_mine)?.connected, ownerRental?.rental_state, ownerRental?.rental_error, ownerRental?.rental_name, ownerRental?.rental_skill]);
+  const mine = data.seats.find(s => s.is_mine);
+  const key = JSON.stringify([data.viewer, data.private_agent, data.status, mine?.avatar_url, mine?.expression, mine?.connected, mine?.substitute, mine?.alive, mine?.rental_state, mine?.rental_error, mine?.rental_name, mine?.rental_skill]);
   if (key !== ui.ownerKey && !(state.composingField && $('#owner-panel').contains(state.composingField))) {
     const panel = $('#owner-panel');
     const values = Object.fromEntries([...panel.querySelectorAll('input[name], textarea[name]')].map(field => [field.name, field.value]));
@@ -403,7 +411,12 @@ function handleMatchClick(e) {
   } else if (action === 'choose') chooseReplay(state.room);
   else if (action === 'reveal') {
     ui.god = !ui.god;
+    ui.pin = null;
+    ui.channel = 'talk';
+    clearTimeout(ui.replayTimer);
+    ui.replayTimer = null;
     renderMatch(state.room);
+    scheduleReplay(ui);
   } else if (action === 'pin' || action === 'quote') {
     const speech = ui.viewEvents.find(e => e.seq === Number(button.dataset.seq));
     if (!speech) return;
@@ -456,7 +469,7 @@ function handleMatchClick(e) {
 function renderSeatDetail(id) {
   const seat = (matchUI?.viewRoom?.seats || state.room.seats).find(s => s.seat_id === id);
   if (!seat) return;
-  $('.sheet-body', matchUI.sheet).innerHTML = `<div class="paper panel"><span class="speech-number">${String(seat.agent_idx).padStart(2, '0')}</span><h3>${escapeHtml(seatNameOf(seat.agent_idx))}</h3><p>${seat.is_mine ? 'あなたのAI · ' : ''}${seat.alive ? '生存' : '死亡'}</p><p>参加者：${escapeHtml(seat.user_name || '—')}</p><p>チーム：${escapeHtml(seat.team_name || '—')}</p><span class="own-role">${escapeHtml(roleLabel(seat.role))}</span></div>`;
+  $('.sheet-body', matchUI.sheet).innerHTML = `<div class="paper panel seat-detail">${avatarHtml(seat)}<span class="speech-number">${String(seat.agent_idx).padStart(2, '0')}</span><h3>${escapeHtml(seatNameOf(seat.agent_idx))}</h3><p>${seat.is_mine ? 'あなたのAI · ' : ''}${seat.alive ? '生存' : '死亡'}</p><p>参加者：${escapeHtml(seat.user_name || '—')}</p><p>チーム：${escapeHtml(seat.team_name || '—')}</p><span class="own-role">${escapeHtml(roleLabel(seat.role))}</span></div>`;
 }
 
 function renderRoomMenu() {
@@ -470,6 +483,6 @@ function renderRoomMenu() {
   body.innerHTML = `<p><strong>${escapeHtml(data.name)}</strong></p><p class="field-hint">RoomID <code>${escapeHtml(data.room_id)}</code></p><button class="btn" data-action="share">観戦URLをコピー</button><div style="margin-top:20px">${seatListHtml(data)}</div><p><a class="btn" href="#/">トップへ戻る</a></p>`;
   if (expanded) body.querySelector('details').open = true;
   const share = $('[data-action="share"]', body);
-  share.onclick = async () => { try { await navigator.clipboard.writeText(location.href); toast('観戦URLをコピーしました'); } catch (_) { toast('アドレス欄のURLをコピーしてください'); } };
+  share.onclick = () => shareUrl(roomUrl(data.room_id), { clipboard: navigator.clipboard, notify: toast, ask: (m,v) => window.prompt(m,v), label: '観戦URL' });
   if (focus === 'share') share.focus({ preventScroll: true });
 }

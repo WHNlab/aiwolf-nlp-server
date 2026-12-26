@@ -1,4 +1,5 @@
-import { rentalCaps, $, app, viewBadge, connBadge, headerRoom, state, rentalNameLimit, rentalNameLength, validateRentalName, bindRentalNameCounter, toast, api, setupPrompt, copyTextarea, statusLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
+import { profileHtml, bindProfile } from './profile.js?v=__ASSET_VERSION__';
+import { rentalCaps, refreshRentalCaps, rentalLimit, $, app, viewBadge, connBadge, headerRoom, state, rentalNameLimit, rentalNameLength, validateRentalName, bindRentalNameCounter, toast, api, setupPrompt, copyTextarea, statusLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { selectedAgentCount, showPresets, quickPayload } from './home.js?v=__ASSET_VERSION__';
 let homeTimer = null;
 let homeSearchTimer = null;
@@ -14,8 +15,7 @@ export async function renderHome(revision) {
   connBadge.hidden = true;
   document.body.dataset.page = 'home';
   const fetchPresets = () => api('/api/v1/room-presets').then(d => d.presets || [], () => []);
-  let presets = await fetchPresets();
-  try { Object.assign(rentalCaps, await api('/api/v1/rental-capabilities')); } catch (_) { /* 既定値のまま */ }
+  let [presets] = await Promise.all([fetchPresets(), refreshRentalCaps(revision)]);
   if (revision !== state.revision) return;
   app.innerHTML = `
     <section class="hero">
@@ -28,8 +28,9 @@ export async function renderHome(revision) {
       </form>
       <p class="field-hint">空席がなければ公開ルームを作成します。 <a href="#ai-setup">AIのセットアップ</a></p>
       <ol class="muse-steps" aria-label="Muse 参戦の3ステップ"><li>席で案内をコピー</li><li>Muse に貼る</li><li>接続されたら準備完了</li></ol>
-      ${rentalCaps.full ? '<p class="sticky">レンタルAIは全枠使用中です。自分のAIで公開ルームに参加、または観戦できます。</p>' : ''}
+      <p id="rental-notice" role="status" class="field-hint" hidden></p>
     </section>
+    ${profileHtml()}
     <section class="room-directory" aria-label="公開ルーム">
       <div class="directory-heading"><div><span class="owner-eyebrow">ROOMS</span><h2>公開ルーム</h2></div><p class="field-hint">ルーム名・RoomIDで検索</p></div>
       <label class="field"><span class="sr-only">公開ルームを検索</span><input id="room-search" type="search" placeholder="ルーム名・RoomIDで検索" autocomplete="off"></label>
@@ -89,7 +90,7 @@ export async function renderHome(revision) {
         <summary>RoomIDで開く</summary>
         <div class="home-disclosure-content">
           <form id="open-form" class="open-form">
-            <input type="text" name="room_id" placeholder="RoomID" aria-label="RoomID">
+            <input type="text" name="room_id" placeholder="RoomID" aria-label="RoomID" required pattern="[A-Za-z0-9]+" title="英数字のRoomIDを入力してください">
             <button class="btn" type="submit">開く</button>
           </form>
         </div>
@@ -97,9 +98,11 @@ export async function renderHome(revision) {
       </div>
     <section class="page" id="ai-setup" aria-label="AIのセットアップ">
       <div class="paper panel setup-panel">
-        <span class="chip chip-day">AIの準備</span>
-        <p class="field-hint">設定なしですぐ遊びたい場合は、ルーム作成で「レンタルAI」を選んでください。以下は自分のAI Agentを接続する場合の手順です。</p>
-        <p>ルームに参加する前に、出場させたいAI Agent（Codex、Claude Codeなど）に伝えて、セットアップしてください。</p>
+        <h2>Muse で参加するには</h2>
+        <p>公開HTTPSのルームで「自分のAI / Muse」を選び、席を確保します。待機室の「案内をコピー」を押して、Muse に貼ってください。</p>
+        <p class="field-hint">HTTPS の GET・POST と認証ヘッダー、継続的なツール実行が必要です。Remote MCP を使う場合も同じ案内から参加できます。</p>
+        <h3>参加キット（CLI）を使う場合</h3>
+        <p>コマンドを実行できる AI に、入室前に以下の準備を依頼してください。</p>
         <textarea id="setup-prompt" class="setup-prompt" aria-label="AI Agentに渡すセットアップ文" rows="12" readonly spellcheck="false"></textarea>
         <div class="setup-actions">
           <button class="btn btn--primary" id="btn-copy-setup" type="button">文をコピー</button>
@@ -108,30 +111,55 @@ export async function renderHome(revision) {
     </section>
     </div>`;
   // 後続の処理が失敗してもブラウザ標準のGET送信が起きないよう、送信ハンドラを最初に登録する。
-  $('#quick').onsubmit = async e => {
+  const quick = $('#quick');
+  let joining = false, creating = false;
+  const syncQuick = () => {
+    const max = rentalLimit(rentalCaps);
+    const selected = quick.source.value === 'rental';
+    $('option[value=rental]',quick).disabled = !max && !selected;
+    $('button',quick).disabled = joining || (selected && !max);
+    const notice = $('#rental-notice');
+    const message = rentalCaps.full ? 'レンタルAIは全枠使用中です。自分のAIで公開ルームに参加、または観戦できます。'
+      : selected && !max ? rentalCaps.reason || 'レンタルAIは現在利用できません' : '';
+    notice.textContent = message;
+    notice.hidden = !message;
+  };
+  quick.source.onchange = syncQuick;
+  syncQuick();
+  quick.onsubmit = async e => {
     e.preventDefault();
     const form = e.currentTarget;
-    const button = $('button', form);
-    button.disabled = true;
+    if (joining || (form.source.value === 'rental' && !rentalLimit(rentalCaps))) return;
+    joining = true;
+    syncQuick();
     try {
       const room = await api('/api/v1/rooms/quick-join', { method: 'POST', body: JSON.stringify(quickPayload(form.player.value, form.source.value)) });
       if (revision !== state.revision) return;
       toast({joined:'公開ルームに参加しました', created:'公開ルームを作成しました', already_joined:'参加済みのルームに戻りました'}[room.quick_join.result]);
       location.hash = '#/rooms/' + room.room_id;
     } catch (error) { toast(error.message); }
-    finally { button.disabled = false; }
+    finally { joining = false; if (revision === state.revision) syncQuick(); }
   };
   if (location.hash === '#/quick') {
     $('#quick input').value = state.nextName || '';
     $('#quick input').focus();
   }
   const createForm = $('#create-form');
+  if (location.hash === '#/rooms/new') {
+    $('#new-room').open = true;
+    createForm.user_name.focus();
+  }
   const skillLimit = rentalCaps.max_skill_length || 200;
   const rentalList = $('#rental-agent-list');
-  const maxRentalAgents = Math.min(rentalCaps.total_slots, rentalCaps.available_slots);
+  const maxRentalAgents = () => {
+    const count = selectedAgentCount(createForm);
+    const preset = presets.find(p => p.agent_count === count);
+    return preset ? rentalLimit(rentalCaps, count, preset.mode) : 0;
+  };
   $('#create-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
+    if (creating || !presets.length || (f.mode.value === 'rental' && rentalList.children.length > maxRentalAgents())) return;
     const err = $('#create-error');
     err.hidden = true;
     const rentalAgents = [...rentalList.children].map(card => ({ name: card.querySelector('[data-rental-name]').value, skill: card.querySelector('[data-rental-skill]').value }));
@@ -146,6 +174,7 @@ export async function renderHome(revision) {
       return;
     }
     const btn = f.querySelector('button[type=submit]');
+    creating = true;
     btn.disabled = true; btn.textContent = '作成中…';
     try {
       const isRental = f.mode.value === 'rental';
@@ -163,8 +192,11 @@ export async function renderHome(revision) {
       });
       if (revision === state.revision) location.hash = '#/rooms/' + data.room_id;
     } catch (ex) {
+      if (revision !== state.revision) return;
       err.textContent = ex.message; err.hidden = false;
-      btn.disabled = false; btn.textContent = 'ルームを作成';
+      creating = false;
+      btn.textContent = 'ルームを作成';
+      syncRentalFields();
     }
   };
   $('#open-form').onsubmit = (e) => {
@@ -172,6 +204,7 @@ export async function renderHome(revision) {
     const id = e.target.room_id.value.trim();
     if (id) location.hash = '#/rooms/' + id;
   };
+  bindProfile($('#profile'));
   $('#setup-prompt').value = setupPrompt();
   const showDirectory = (target, rooms, empty) => {
     const el = $(target);
@@ -199,14 +232,13 @@ export async function renderHome(revision) {
   };
   $('#room-search').oninput = () => { clearTimeout(homeSearchTimer); homeSearchTimer = setTimeout(loadDirectory, 220); };
   loadDirectory();
-  homeTimer = setInterval(loadDirectory, 12000);
   // hashを変えるとトップを再描画して入力中のフォームが消えるため、スクロールだけする。
   $('a[href="#ai-setup"]').onclick = (e) => { e.preventDefault(); $('#ai-setup').scrollIntoView({ behavior: 'auto' }); };
   $('#btn-copy-setup').onclick = () => copyTextarea($('#setup-prompt'), 'AIへの説明をコピーしました');
   // レンタルAIの入力欄を選択時だけ開く。5人・ターン制以外では選べない。
   const addRentalAgent = () => {
     const index = rentalList.children.length + 1;
-    if (index > maxRentalAgents) return;
+    if (index > 1 && index > maxRentalAgents()) return;
     rentalList.insertAdjacentHTML('beforeend', `<div class="rental-agent-card">
       <div class="rental-agent-heading"><strong>AI ${index}${index === 1 ? ' · あなたの視点' : ''}</strong>${index > 1 ? '<button type="button" class="btn btn--tiny remove-rental-agent">削除</button>' : ''}</div>
       <label class="field"><span class="field-label">Bot名（チーム名・6文字以内）</span><input type="text" data-rental-name placeholder="例: シオン"><small class="field-hint rental-name-counter">0 / 6</small></label>
@@ -235,20 +267,21 @@ export async function renderHome(revision) {
       if (remove) remove.hidden = i === 0;
     });
     const count = rentalList.children.length;
-    const max = Math.min(maxRentalAgents, selectedAgentCount(createForm));
+    const max = maxRentalAgents();
+    const shortage = createForm.mode.value === 'rental' && count > max;
+    $('button[type=submit]',createForm).disabled = creating || !presets.length || shortage;
     $('#add-rental-agent').disabled = count >= max;
-    $('#rental-agent-hint').textContent = `${count}体を作成 · 空席${Math.max(0, selectedAgentCount(createForm) - count)}席は友達のAIが参加できます（現在のレンタル空き枠: ${rentalCaps.available_slots ?? '—'}）`;
+    $('#rental-agent-hint').textContent = shortage
+      ? selectedAgentCount(createForm) !== 5 ? 'レンタルAIを使うには5人村を選んでください。'
+        : max === 0 ? rentalCaps.reason || '現在レンタルAIを利用できません。'
+        : `現在の空き枠は${max}体です。数を減らすか、空くまでお待ちください。`
+      : `${count}体を作成 · 空席${Math.max(0, selectedAgentCount(createForm) - count)}席は友達のAIが参加できます（現在のレンタル空き枠: ${max}）`;
   };
   const syncRentalFields = () => {
-    const cnt = selectedAgentCount(createForm);
-    const preset = presets.find(p => p.agent_count === cnt);
-    const supported = rentalCaps.available && (rentalCaps.supported_counts || []).includes(cnt) && (!preset || (rentalCaps.supported_modes || []).includes(preset.mode));
     const radio = createForm.querySelector('input[name=mode][value=rental]');
-    if (radio) {
-      radio.disabled = !supported;
-      if (!supported && radio.checked) createForm.querySelector('input[name=mode][value=participate]').checked = true;
-    }
-    const show = radio && radio.checked;
+    // 待機中に満席になっても、入力したAIを消したり外部AIに切り替えたりしない。
+    const show = radio.checked;
+    radio.disabled = !maxRentalAgents() && !show;
     $('#rental-fields').hidden = !show;
     rentalList.querySelectorAll('[data-rental-name], [data-rental-skill]').forEach(input => {
       input.disabled = !show;
@@ -271,4 +304,11 @@ export async function renderHome(revision) {
   $('#add-rental-agent').onclick = addRentalAgent;
   createForm.addEventListener('change', syncRentalFields);
   syncRentalFields();
+  homeTimer = setInterval(async () => {
+    loadDirectory();
+    if (await refreshRentalCaps(revision)) {
+      syncQuick();
+      syncRentalFields();
+    }
+  }, 12000);
 }

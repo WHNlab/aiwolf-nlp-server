@@ -12,30 +12,33 @@ import (
 	"time"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
-	"github.com/aiwolfdial/aiwolf-nlp-server/transport"
 	"github.com/gorilla/websocket"
 )
+
+func startRoomServer(t *testing.T) *model.Config {
+	t.Helper()
+	t.Setenv("AIWOLF_DATA_DIR", t.TempDir())
+	t.Setenv("AIWOLF_REPLAY_DIR", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "")
+	config, err := model.LoadFromPath("./config/room.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Server.WebSocket.Port = getAvailableTcpPort(config.Server.WebSocket.Host)
+	for {
+		config.Server.Web.Port = getAvailableTcpPort(config.Server.Web.Host)
+		if config.Server.Web.Port != config.Server.WebSocket.Port {
+			break
+		}
+	}
+	startTestServer(t, config)
+	return config
+}
 
 // Webルーム経由の対戦を端から端まで検証する。
 // 5人の人間がそれぞれAIを接続し、キーフレーズで視点を解放し、1試合を完走させる。
 func TestRoomGameEndToEnd(t *testing.T) {
-	config, err := model.LoadFromPath("./config/room.yml")
-	if err != nil {
-		t.Fatalf("設定ファイルの読み込みに失敗しました: %v", err)
-	}
-	config.Server.WebSocket.Port = getAvailableTcpPort(config.Server.WebSocket.Host)
-	config.Server.Web.Port = getAvailableTcpPort(config.Server.Web.Host)
-
-	go func() {
-		srv, err := transport.NewServer(*config)
-		if err != nil {
-			t.Logf("サーバ起動失敗: %v", err)
-			return
-		}
-		srv.Run()
-	}()
-	time.Sleep(1 * time.Second)
-
+	config := startRoomServer(t)
 	webBase := "http://" + config.Server.Web.Host + ":" + strconv.Itoa(config.Server.Web.Port)
 
 	clients := make([]*http.Client, 5)
@@ -249,19 +252,7 @@ func TestRoomGameEndToEnd(t *testing.T) {
 }
 
 func TestRoomWaitingDisconnect(t *testing.T) {
-	config, err := model.LoadFromPath("./config/room.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	config.Server.WebSocket.Port = getAvailableTcpPort(config.Server.WebSocket.Host)
-	config.Server.Web.Port = getAvailableTcpPort(config.Server.Web.Host)
-	go func() {
-		srv, err := transport.NewServer(*config)
-		if err == nil {
-			srv.Run()
-		}
-	}()
-	time.Sleep(time.Second)
+	config := startRoomServer(t)
 	base := "http://" + config.Server.Web.Host + ":" + strconv.Itoa(config.Server.Web.Port)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}

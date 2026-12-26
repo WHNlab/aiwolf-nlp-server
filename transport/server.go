@@ -26,6 +26,7 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/rental"
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
 	"github.com/aiwolfdial/aiwolf-nlp-server/service"
+	"github.com/aiwolfdial/aiwolf-nlp-server/store"
 	"github.com/aiwolfdial/aiwolf-nlp-server/util"
 	"github.com/gorilla/websocket"
 )
@@ -52,6 +53,7 @@ type Server struct {
 	secretKey           string // 認証有効時のみ、起動時に読んで保持する
 	nameTimeout         time.Duration
 	allowedOrigins      []string
+	cloudflareLimits    *cloudflareLimits
 	liveState           *livestate.LiveState
 	jsonLogger          *service.JSONLogger
 	gameLogger          *service.GameLogger
@@ -81,6 +83,12 @@ func NewServer(config model.Config) (*Server, error) {
 		allowedOrigins: allowedOrigins,
 		liveState:      livestate.New(),
 		nameTimeout:    defaultNameTimeout,
+	}
+	if config.Server.Web.Enable {
+		server.cloudflareLimits, err = newCloudflareLimits(os.Getenv("AIWOLF_CLOUDFLARED_IPS"), config.Server.Web.PublicURL)
+		if err != nil {
+			return nil, err
+		}
 	}
 	server.upgrader.CheckOrigin = server.originAllowed
 	if config.Server.Authentication.Enable {
@@ -130,6 +138,10 @@ func NewServer(config model.Config) (*Server, error) {
 		if dataDir == "" {
 			dataDir = filepath.Join("data")
 		}
+		server.roomManager.Players, err = store.NewPlayers(filepath.Join(dataDir, "players"))
+		if err != nil {
+			return nil, fmt.Errorf("戦績の保存先を初期化できません: %w", err)
+		}
 		server.rentalManager = rental.NewManager(config, os.Getenv("OPENAI_API_KEY"), dataDir)
 		server.roomManager.SetRentalDriver(server.rentalManager)
 		server.closeRental = server.rentalManager.Close
@@ -161,11 +173,11 @@ func (s *Server) newObserver() observer.GameObserver {
 func (s *Server) Run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	defer stop()
-	return s.serve(ctx)
+	return s.RunContext(ctx)
 }
 
-// serve は ctx が終了するまで待ち受け、進行中のゲームを終えてから戻る。
-func (s *Server) serve(ctx context.Context) error {
+// RunContext は ctx が終了するまで待ち受け、進行中のゲームを終えてから戻る。
+func (s *Server) RunContext(ctx context.Context) error {
 	servers, listeners, err := s.listen()
 	if err != nil {
 		return err
@@ -215,7 +227,7 @@ func (s *Server) serveListeners(ctx context.Context, servers []*http.Server, lis
 		slog.Error("待受が停止したため、進行中のゲームを終えてから停止します", "error", err)
 		serveErr = fmt.Errorf("待受が停止しました: %w", err)
 	case <-ctx.Done():
-		slog.Info("シグナルを受信しました")
+		slog.Info("サーバの停止を開始します")
 	}
 
 	// 対戦中のAIや観戦者のため、ゲームが終わるまでは待ち受けを続ける。
@@ -317,9 +329,7 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 		ws.Close()
 		return
 	}
-	// 読み取りgoroutineが動き出しているため、並行に呼べる net.Conn 側で期限を解除する。
-	ws.NetConn().SetReadDeadline(time.Time{})
-
+	// NAMEの期限は接続生成時にPongの期限に切り替わる。解除はゲーム開始時に行う。
 	// seat_token付き接続はルームの席に割り当てる。無ければ従来の待機部屋へ。
 	if isRoom {
 		if err := s.roomManager.AgentJoin(roomID, query.Get("seat_token"), conn); err != nil {

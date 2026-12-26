@@ -7,6 +7,22 @@ const headerRoom = globalThis.document && $('#header-room-name');
 
 const state = { revision: 0, room: null, events: [], cursor: 0 };
 export const rentalCaps = { available: false, max_skill_length: 200, supported_counts: [5], supported_modes: ['turn'], reason: '' };
+let capsRequest = 0;
+
+export async function refreshRentalCaps(revision) {
+  const request = ++capsRequest;
+  let data;
+  try { data = await api('/api/v1/rental-capabilities'); }
+  catch (_) { data = {available:false, full:false, available_slots:0, reason:'レンタルAIの空き枠を確認できませんでした'}; }
+  if (revision !== state.revision || request !== capsRequest) return false;
+  Object.assign(rentalCaps, data);
+  return true;
+}
+
+export function rentalLimit(caps, count = 5, mode = 'turn') {
+  if (!caps.available || !caps.supported_counts?.includes(count) || !caps.supported_modes?.includes(mode)) return 0;
+  return Math.max(0, Math.min(count, caps.total_slots, caps.available_slots) || 0);
+}
 const rentalNameLimit = 6;
 
 function rentalNameLength(value) { return [...value.trim()].length; }
@@ -27,6 +43,9 @@ function bindRentalNameCounter(input, counter) {
 }
 
 function toast(msg, ms = 2200) {
+  // モーダルを開いている間は、その外側の通知が見えず読み上げもされない。
+  const host = $('dialog[open]') || document.body;
+  if (toastEl.parentElement !== host) host.append(toastEl);
   toastEl.textContent = msg;
   toastEl.hidden = false;
   clearTimeout(toast._t);

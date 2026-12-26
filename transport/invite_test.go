@@ -51,6 +51,9 @@ func TestInvitePublicURLAndKit(t *testing.T) {
 				t.Fatal("招待設定の属性が不正です")
 			}
 			guide, _ := invite["guide_text"].(string)
+			if viewer, ok := invite["viewer_url"].(string); !ok || viewer != "http://"+tc.host+"/#/rooms/"+r.ID || !strings.Contains(guide, viewer) {
+				t.Fatal("席の認証情報を含まない観戦URLがありません")
+			}
 			if !strings.Contains(guide, "next --wait 15") || !strings.Contains(guide, "5秒sleep") || !strings.Contains(guide, "resume") {
 				t.Fatal("招待案内に待機上限と再開手順がありません")
 			}

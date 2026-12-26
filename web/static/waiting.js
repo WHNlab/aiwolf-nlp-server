@@ -1,9 +1,33 @@
+import { avatarControls, bindAvatar } from './avatar.js?v=__ASSET_VERSION__';
 import { rentalCaps, $, app, state, rentalNameLimit, rentalNameLength, bindRentalNameCounter, toast, api, copyTextarea, statusLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { seatListHtml } from './seats.js?v=__ASSET_VERSION__';
 import { rightPanelHtml, bindOwner } from './owner.js?v=__ASSET_VERSION__';
 import { museHtml } from './muse.js?v=__ASSET_VERSION__';
-import { shareUrl, patchRegions, todo } from './lobby.js?v=__ASSET_VERSION__';
+import { roomUrl, shareUrl, patchRegions, todo, waitingDuration, waitingLabel } from './lobby.js?v=__ASSET_VERSION__';
 const rentalRetryPending = new Set();
+let deadlineTimer;
+export function stopLobby() {
+  clearInterval(deadlineTimer);
+}
+
+function bindDeadline(data) {
+  stopLobby();
+  const field = $('#waiting-time');
+  const duration = waitingDuration(data);
+  if (!field || duration === null) return;
+  const end = Date.now() + duration;
+  function show() {
+    const left = end - Date.now();
+    field.textContent = waitingLabel(left);
+    if (left <= 0) {
+      stopLobby();
+      state.sync?.();
+    }
+  }
+  deadlineTimer = setInterval(show, 1000);
+  show();
+}
+
 export function renderLobby(data, renderRoomView) {
   if ($('#room-grid')?.dataset.roomId !== data.room_id) {
     app.innerHTML = `
@@ -22,7 +46,10 @@ export function renderLobby(data, renderRoomView) {
     </nav>`;
   }
   const right = $('#room-grid > .col-right');
-  const inviteOpen = $('#invite-detail') && !$('#invite-detail').hidden;
+  const sameSeat = right.dataset.seat === data.viewer.own_seat && right.dataset.owner === data.viewer.user_id;
+  right.dataset.seat = data.viewer.own_seat;
+  right.dataset.owner = data.viewer.user_id;
+  const inviteOpen = sameSeat && $('#invite-detail') && !$('#invite-detail').hidden;
   const inviteText = $('#invite-text')?.value || '';
   const rentalValues = new Map([...right.querySelectorAll('.rental-edit-form')].map(form => [form.dataset.seatId, { name: form.rental_name.value, skill: form.rental_skill.value, open: form.closest('.rental-edit').open }]));
   const focusedRentalForm = document.activeElement?.closest('.rental-edit-form');
@@ -43,7 +70,7 @@ export function renderLobby(data, renderRoomView) {
         <span class="chip">RoomID <code>${escapeHtml(data.room_id)}</code></span>
         <span class="chip chip-live">${statusLabel(status)}</span>`,
     left: seatListHtml(data),
-    center: lobbyHtml(data),
+    center: lobbyHtml(data) + avatarControls(data),
     right: rightPanelHtml(data),
   }, el => !!state.composingField && el.contains(state.composingField));
   if (changed.has('right')) {
@@ -68,20 +95,25 @@ export function renderLobby(data, renderRoomView) {
   }
   bindRoomEvents(data, renderRoomView);
   bindOwner(data);
+  bindDeadline(data);
+  bindAvatar(data);
   if (changed.has('right') && focusedField) $('#consult-form textarea')?.focus({ preventScroll: true });
 }
 
-function lobbyHtml(data) {
+export function lobbyHtml(data) {
   const v = data.viewer;
+  const waiting = data.status === 'waiting';
   const need = data.agent_count - data.connected;
   return `<div class="paper panel">
     <h2>待機室</h2>
     <p>AI接続済み <strong>${data.connected} / ${data.agent_count}</strong></p>
-    ${v.is_host
+    ${waiting && data.waiting_deadline ? '<p class="field-hint" id="waiting-time"></p>' : ''}
+    ${waiting && !v.own_seat && data.open_seats > 0 ? '<button class="btn btn--primary" id="btn-take-seat">自分のAI / Muse で参加</button>' : ''}
+    ${!waiting ? '<p class="field-hint">ゲームを開始しています…</p>' : v.is_host
       ? `<button class="btn btn--primary btn--large" id="btn-start" ${v.can_start ? '' : 'disabled'} style="width:100%">ゲームを開始</button>
          ${v.can_start ? '' : `<p class="field-hint">あと${need}体のAI接続を待っています</p>`}`
       : '<p class="field-hint">部屋主の開始を待っています。</p>'}
-    ${v.is_host ? '<button class="btn btn--danger btn--small" id="btn-close" style="margin-top:10px">ルームを閉じる</button>' : ''}
+    ${waiting ? `<button class="btn btn--danger btn--small" id="${v.is_host ? 'btn-close' : 'btn-leave'}" style="margin-top:10px">${v.is_host ? 'ルームを閉じる' : v.own_seat ? '席を返して退室' : '退室する'}</button>` : ''}
   </div>`;
 }
 
@@ -104,14 +136,34 @@ function bindRoomEvents(data, renderRoomView) {
       toast(ex.message); bs.disabled = false; bs.textContent = 'ゲームを開始';
     }
   };
-  const bc = $('#btn-close');
+  const take = $('#btn-take-seat');
+  if (take) take.onclick = async () => {
+    take.disabled = true;
+    try {
+      await api(`/api/v1/rooms/${data.room_id}/join`, {method:'POST', body:JSON.stringify({name:data.viewer.user_name, mode:'participate', agent_source:'external'})});
+      if (currentRoom()) toast('席を確保しました。自分のAIに案内を渡してください');
+    } catch (ex) {
+      if (currentRoom()) toast(ex.message);
+    } finally {
+      if (currentRoom()) { take.disabled = false; state.sync?.(); }
+    }
+  };
+  const bc = $('#btn-close, #btn-leave');
   if (bc) bc.onclick = async () => {
-    if (!confirm('ルームを閉じますか？')) return;
-    try { await api(`/api/v1/rooms/${data.room_id}/close`, { method: 'POST', body: '{}' }); toast('閉室しました'); location.hash = '#/'; }
-    catch (ex) { toast(ex.message); }
+    const {is_host, own_seat} = data.viewer;
+    if (!confirm(is_host ? '全員の接続を終了してルームを閉じますか？' : own_seat ? 'AIの接続を終了し、席を返して退室しますか？' : 'ルームを退室しますか？')) return;
+    bc.disabled = true;
+    try {
+      await api(`/api/v1/rooms/${data.room_id}/${is_host ? 'close' : 'leave'}`, {method:'POST', body:'{}'});
+      if (!currentRoom()) return;
+      toast(is_host ? '閉室しました' : '退室しました');
+      location.hash = '#/';
+    } catch (ex) {
+      if (currentRoom()) { toast(ex.message); bc.disabled = false; state.sync?.(); }
+    }
   };
   const bsh = $('#btn-share');
-  if (bsh) bsh.onclick = () => shareUrl(location.href, { clipboard: navigator.clipboard, notify: toast, ask: (m, v) => window.prompt(m, v) });
+  if (bsh) bsh.onclick = () => shareUrl(roomUrl(data.room_id), { clipboard: navigator.clipboard, notify: toast, ask: (m, v) => window.prompt(m, v) });
   const bi = $('#btn-invite');
   if (bi) bi.onclick = async () => {
     try {

@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-
-const source = await readFile(new URL('../static/tabletop.js', import.meta.url), 'utf8');
-const { stageHtml, latestSpeakerIdx } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+import { stageHtml, latestSpeakerIdx } from '../static/tabletop.js';
 const seats = Array.from({ length: 13 }, (_, i) => ({ seat_id: `s${i + 1}`, agent_idx: i + 1, game_name: `AI${i + 1}`, alive: true, role: '非公開' }));
 const fixture = () => ({ status: 'running', day: 2, seats: seats.map(s => ({ ...s })), viewer: { own_seat: 's7', view_mode: 'agent' }, progress: { phase: 'day_discussion', active_public_turn: { agent_idx: 4, state: 'waiting' } } });
 const seatMarkup = html => [...html.matchAll(/<li\b[^>]*data-side="([^"]+)"[^>]*>[\s\S]*?<\/li>/g)];

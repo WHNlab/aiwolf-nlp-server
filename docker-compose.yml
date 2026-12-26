@@ -7,7 +7,7 @@ services:
     image: aiwolf-nlp-server:local
     stop_grace_period: 10m
     ports:
-      - "6666:6666"
+      - "${WEB_PUBLISHED_PORT:-6666}:6666"
       - "6667:6667"
     environment:
       HOST: "0.0.0.0"

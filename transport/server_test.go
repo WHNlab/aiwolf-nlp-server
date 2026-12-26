@@ -251,6 +251,55 @@ func TestNameDeadlineReleased(t *testing.T) {
 	expectPong(t, conn)
 }
 
+// 他のテストの接続には影響を与えず、このサーバのPong期限だけ短縮する。
+type shortPongListener struct{ net.Listener }
+type shortPongConn struct{ net.Conn }
+
+func (l shortPongListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return shortPongConn{c}, nil
+}
+
+func (c shortPongConn) SetReadDeadline(deadline time.Time) error {
+	if time.Until(deadline) > model.PongTimeout/2 {
+		deadline = time.Now().Add(300 * time.Millisecond)
+	}
+	return c.Conn.SetReadDeadline(deadline)
+}
+
+func TestRoomDropsSilentAgentAfterName(t *testing.T) {
+	s, err := NewServer(testConfig(t, true, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewUnstartedServer(s.buildRouter())
+	ts.Listener = shortPongListener{ts.Listener}
+	ts.Start()
+	defer ts.Close()
+	url := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	host, _ := s.roomManager.GetOrCreateSession("")
+	r, err := s.roomManager.CreateRoom(host, room.CreateParams{UserName: "主", AgentCount: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := dial(t, r.InviteFor(host, url, "http://localhost")["ws_url"].(string), nil)
+	readName(t, client)
+	if err := client.WriteMessage(websocket.TextMessage, []byte("Muse")); err != nil {
+		t.Fatal(err)
+	}
+	waitConnected(t, r, host, 1)
+	// NAMEの直後に応答が途絶えた席を、接続済みの人数に含め続けない。
+	waitConnected(t, r, host, 0)
+	client.SetPingHandler(func(string) error { return nil })
+	expectClosed(t, client)
+	if r.Project(host)["participants"] != 1 {
+		t.Fatal("切断したAIの持ち主まで退室しました")
+	}
+}
+
 func TestHTTPServerTimeouts(t *testing.T) {
 	srv := newHTTPServer(":0", http.NotFoundHandler())
 	if srv.ReadHeaderTimeout <= 0 || srv.IdleTimeout <= 0 || srv.WriteTimeout != 0 {
@@ -303,7 +352,7 @@ func TestRoomConnectionWithAuthentication(t *testing.T) {
 	if _, err := s.roomManager.Join(r, guest, "友達", "participate", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	invite := r.InviteFor(guest, url)["ws_url"].(string)
+	invite := r.InviteFor(guest, url, "http://localhost")["ws_url"].(string)
 	rentalURL := url + "?room_id=" + r.ID + "&seat_token=" + driver.seat.Token
 
 	expectRejected(t, url+"?room_id="+r.ID, nil)
@@ -391,7 +440,7 @@ func TestShutdownWaitsForGames(t *testing.T) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		s.serve(ctx)
+		s.RunContext(ctx)
 	}()
 	webURL := "http://127.0.0.1:" + strconv.Itoa(cfg.Server.Web.Port)
 	wsURL := "ws://127.0.0.1:" + strconv.Itoa(cfg.Server.WebSocket.Port) + "/ws"
@@ -426,7 +475,7 @@ func TestShutdownWaitsForGames(t *testing.T) {
 		sessions = append(sessions, sess)
 	}
 	for i, sess := range sessions {
-		go playAgent(dial(t, r.InviteFor(sess, wsURL)["ws_url"].(string), nil), "r"+strconv.Itoa(i), roomTalk, release)
+		go playAgent(dial(t, r.InviteFor(sess, wsURL, "http://localhost")["ws_url"].(string), nil), "r"+strconv.Itoa(i), roomTalk, release)
 	}
 	waitConnected(t, r, host, 5)
 	if err := s.roomManager.Start(r, host); err != nil {

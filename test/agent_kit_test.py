@@ -172,7 +172,10 @@ class RealServerTests(unittest.TestCase):
                     if i: api(i, path + "/join", {"name": "所有者%d" % i, "mode": "participate"})
                     invite = work / ("invite%d.json" % i)
                     invite.write_text(json.dumps(api(i, path + "/invite")))
-                    self.assertEqual(cli(i, "connect", "--invite-file", str(invite), "--name", "CLI%d" % i)["status"], "waiting")
+                    connected = cli(i, "connect", "--invite-file", str(invite), "--name", "CLI%d" % i)
+                    self.assertEqual(connected["status"], "waiting")
+                    self.assertEqual(connected["viewer_url"], f"http://127.0.0.1:{web_port}/#/{path}")
+                    self.assertNotIn("seat_token", json.dumps(connected))
                 end = time.monotonic() + 5
                 while api(0, path)["connected"] != 5 and time.monotonic() < end: time.sleep(.05)
                 api(0, path + "/start", {})
@@ -201,11 +204,18 @@ class RealServerTests(unittest.TestCase):
                             if pending["action"] not in ("TALK", "WHISPER"):
                                 targets = [name for name, status in info["status_map"].items() if status == "ALIVE" and name != info["agent"]]
                                 text = wolf if wolf in targets else targets[0]
-                            cli(i, "act", "--request-id", pending["request_id"], "--text", text, "--note", "CLIテスト")
+                            args = []
+                            if pending["action"] == "TALK" and i == 0 and "expression" not in actions:
+                                text = "考えています"
+                                args = ["--expression", "think"]
+                                actions.add("expression")
+                            cli(i, "act", "--request-id", pending["request_id"], "--text", text, "--note", "CLIテスト", *args)
                 self.assertEqual(len(done), 5)
                 self.assertEqual(len(claimed), 5)
                 self.assertTrue({"TALK", "DIVINE", "VOTE"}.issubset(actions), actions)
                 self.assertTrue(advice_seen)
+                talks = api(0, path + "/history")["events"]
+                self.assertTrue(any(e["type"] == "talk" and e.get("expression") == "think" for e in talks))
                 self.assertEqual(api(0, path)["status"], "finished")
                 history = api(0, path + "/consultations")["consultations"]
                 self.assertTrue(any(e["type"] == "owner_note" for e in history))

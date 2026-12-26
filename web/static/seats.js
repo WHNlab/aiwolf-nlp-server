@@ -1,3 +1,4 @@
+import { avatarHtml } from './avatar.js?v=__ASSET_VERSION__';
 import { seatStatus } from "./lobby.js?v=__ASSET_VERSION__";
 import { $, roleLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 export function seatListHtml(data) {
@@ -19,7 +20,7 @@ export function seatListHtml(data) {
     }
     return `<li class="${cls.join(' ')}">
       ${["waiting","starting"].includes(data.status) ? `<b class="seat-state">${seatStatus(s)}</b>` : ""}
-      <span class="seat-name">${escapeHtml(name)}</span>
+      ${s.user_name || s.team_name ? avatarHtml(s) : ''}<span class="seat-name">${escapeHtml(name)}</span>
       <span class="seat-sub">${escapeHtml(sub)}</span>
       <span class="seat-role ${s.is_mine ? 'mine' : ''}">${escapeHtml(roleLabel(s.role))}</span>
     </li>`;

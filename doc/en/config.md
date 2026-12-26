@@ -9,9 +9,10 @@ When running a released binary, `./.env` is loaded; when running directly from t
 - `SECRET_KEY`: The secret key used for token verification when `server.authentication.enable` is set to `true` in the configuration file (at least 32 bytes).
 - `OPENAI_API_KEY`: OpenAI API key used by the rental AI. Rental AI is disabled when unset.
 - `AIWOLF_RENTAL_DAILY_USD`: Daily budget cap (USD) for the rental AI. Required to use rental AI; it is disabled when unset or 0.
-- `AIWOLF_RENTAL_MATCH_USD`: Budget cap (USD) per match. When unset or 0, the smaller of the daily cap and 1.0. Values above the daily cap are lowered to it.
+- `AIWOLF_RENTAL_MATCH_USD`: Budget cap (USD) per match. Defaults to the smaller of the daily cap and 1.0. The daily cap is the upper bound. Invalid values and values below 0.004, including zero, disable rentals.
 - `AIWOLF_DATA_DIR`: Where rental AI usage and related data are stored (default `data`; `/data` in the Docker image).
 - `AIWOLF_REPLAY_DIR`: Where match replays are stored (default `data/room-replays`; `/data/room-replays` in the Docker image).
+- `AIWOLF_CLOUDFLARED_IPS`: Comma-separated IP addresses of trusted direct peers dedicated to [Cloudflare Tunnel](cloudflare.md). Empty by default. Applies only to rate limits for the configured public HTTPS Web host.
 
 ### Overriding the Configuration
 
@@ -49,7 +50,7 @@ An HTTP server that lets humans create rooms, watch games, and advise their own 
 - `host`: The hostname of the Web UI server. Operate it the same way as `web_socket.host`.
 - `port`: The port number of the Web UI server (the default is 6666).
 - `public_url` sets the public origin for [agent invitations](agent-api.md), e.g. `https://game.example.org`. Defaults to request TLS and Host. Set it explicitly at TLS termination and forward the same Host to MCP.
-- `secure_cookie`: Whether to always mark the session cookie `Secure` (default `false`). Set it to `true` in production served over HTTPS behind a TLS terminator such as a reverse proxy. With `true`, browsers will not keep the cookie over plain HTTP, so seat operations fail. `X-Forwarded-Proto` is not consulted.
+- `secure_cookie`: Whether to always mark the session cookie `Secure` (default `false`). Direct TLS connections and HTTPS `public_url` settings automatically enable `Secure`. Set this option to `true` if a proxy terminates TLS and the public URL is unset. With `true`, browsers will not keep the cookie over plain HTTP, so seat operations fail. `X-Forwarded-Proto` is not consulted.
 
 When the Web UI is enabled, the `/api/v1/games` endpoints on the agent WebSocket server are not published.
 Use the room APIs on the web side (`GET /api/v1/rooms/...`) to watch games.

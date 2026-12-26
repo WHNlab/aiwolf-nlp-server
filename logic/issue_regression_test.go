@@ -206,7 +206,7 @@ func TestParseAgentResponse(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			text, note := parseAgentResponse(tc.in)
+			text, note, _ := parseAgentResponse(tc.in)
 			if text != tc.wantText || note != tc.wantNote {
 				t.Errorf("parseAgentResponse(%q) = (%q,%q), want (%q,%q)", tc.in, text, note, tc.wantText, tc.wantNote)
 			}
@@ -516,5 +516,26 @@ func TestTurnBasedDoesNotReaskAfterEmptyTalk(t *testing.T) {
 	defer mu.Unlock()
 	if talkCount != 1 {
 		t.Errorf("空応答でOverになったエージェントへのTALKは1回だけのはずです: %d", talkCount)
+	}
+}
+
+func TestPublicExpression(t *testing.T) {
+	for _, tt := range []struct {
+		request     model.Request
+		input, want string
+	}{
+		{model.R_TALK, `{"response":"こんにちは","expression":"smile"}`, "smile"},
+		{model.R_TALK, `{"response":"Over","expression":"smile"}`, ""},
+		{model.R_TALK, `{"response":"こんにちは","expression":"nope"}`, ""},
+		{model.R_TALK, `{"response":"こんにちは","expression":123}`, ""},
+		{model.R_WHISPER, `{"response":"相談","expression":"think"}`, ""},
+		{model.R_VOTE, `{"response":"アリス","expression":"doubt"}`, ""},
+	} {
+		text, _, expression := parseAgentResponse(tt.input)
+		talk := model.Talk{Text: text}
+		talk.SetExpression(tt.request, expression)
+		if talk.Expression != tt.want {
+			t.Fatalf("%s %s: 表情=%q, 期待値=%q", tt.request, tt.input, talk.Expression, tt.want)
+		}
 	}
 }

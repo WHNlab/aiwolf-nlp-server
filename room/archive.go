@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
@@ -15,14 +16,16 @@ import (
 const replayRetention = 30 * 24 * time.Hour
 
 type replaySeat struct {
-	ID        string `json:"id"`
-	UserName  string `json:"user_name"`
-	Team      string `json:"team"`
-	GameName  string `json:"game_name"`
-	AgentIdx  int    `json:"agent_idx"`
-	Alive     bool   `json:"alive"`
-	Role      string `json:"role"`
-	Connected bool   `json:"connected"`
+	ID         string `json:"id"`
+	UserName   string `json:"user_name"`
+	Team       string `json:"team"`
+	GameName   string `json:"game_name"`
+	AgentIdx   int    `json:"agent_idx"`
+	Alive      bool   `json:"alive"`
+	Role       string `json:"role"`
+	Connected  bool   `json:"connected"`
+	Expression string `json:"expression,omitempty"`
+	Substitute string `json:"substitute,omitempty"`
 }
 
 // replayFile にCookie・接続トークン・個別相談を含めない。
@@ -124,7 +127,7 @@ func (m *Manager) InitArchive() error {
 		for _, seat := range saved.Seats {
 			r.Seats = append(r.Seats, &Seat{ID: seat.ID, UserName: seat.UserName, Team: seat.Team,
 				GameName: seat.GameName, AgentIdx: seat.AgentIdx, Alive: seat.Alive,
-				Role: seat.Role, Connected: seat.Connected})
+				Role: seat.Role, Connected: seat.Connected, Expression: seat.Expression, Substitute: seat.Substitute})
 		}
 		if r.seq == 0 {
 			// seq 未記録の旧ファイルだけ、末尾のseqを取るため一度展開する。
@@ -142,26 +145,44 @@ func (m *Manager) InitArchive() error {
 	return nil
 }
 
+// ディスクに保存しない私信を残しつつ、スライス末尾の公開イベントへの参照も解放する。
+func (r *Room) unloadEventsLocked() {
+	r.Events = slices.DeleteFunc(r.Events, func(e *Event) bool { return r.canSee(e, nil) })
+	r.eventsLazy = true
+}
+
 // ensureEventsLocked はアーカイブ済みルームのイベントを閲覧時にだけ読み込む。r.mu 保持中に呼ぶ。
-// 読み込みに失敗した記録は空のままにし、閲覧ごとの読み直しはしない。
-func (r *Room) ensureEventsLocked() {
+// 復旧後に読み直せるよう、全履歴を組み立てるまで未読のままにする。
+func (r *Room) ensureEventsLocked() error {
 	if !r.eventsLazy {
-		return
+		return nil
 	}
-	r.eventsLazy = false
 	if r.manager == nil || r.manager.archiveDir == "" {
-		return
+		return ErrReplayUnavailable
 	}
 	path := filepath.Join(r.manager.archiveDir, r.ID+".json")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		slog.Warn("対戦記録のイベントを読み込めませんでした", "path", path, "error", err)
-		return
+		slog.Warn("対戦記録のイベントを読み込めませんでした", "room", r.ID, "error", err)
+		return ErrReplayUnavailable
 	}
 	var saved replayFile
-	if err := json.Unmarshal(data, &saved); err != nil || saved.ID != r.ID {
-		slog.Warn("対戦記録のイベントを読み込めませんでした", "path", path, "error", err)
-		return
+	if err := json.Unmarshal(data, &saved); err != nil || saved.ID != r.ID || saved.Version != 1 {
+		slog.Warn("対戦記録のイベント形式が不正です", "room", r.ID, "error", err)
+		return ErrReplayUnavailable
+	}
+	// OnlyIdxは公開ファイルに残らない。終了時も本人が生前に知った判定だけを復元する。
+	for i := range saved.Events {
+		e := &saved.Events[i]
+		r.seq = max(r.seq, e.Seq)
+		switch e.Type {
+		case "divine_result":
+			if e.FromIdx != nil {
+				e.OnlyIdx = []int{*e.FromIdx}
+			}
+		case "medium_result":
+			e.OnlyIdx = r.idxOfRole("MEDIUM")
+		}
 	}
 	// 記録へ保存されない限定公開・個別イベントはメモリに残っているため、seq順に併合する。
 	merged := make([]*Event, 0, len(saved.Events)+len(r.Events))
@@ -182,11 +203,8 @@ func (r *Room) ensureEventsLocked() {
 		merged = append(merged, r.Events[j])
 	}
 	r.Events = merged
-	for _, e := range saved.Events {
-		if e.Seq > r.seq {
-			r.seq = e.Seq
-		}
-	}
+	r.eventsLazy = false
+	return nil
 }
 
 func (m *Manager) saveReplay(r *Room) error {
@@ -194,7 +212,10 @@ func (m *Manager) saveReplay(r *Room) error {
 		return fmt.Errorf("対戦記録の保存先が初期化されていません")
 	}
 	r.mu.Lock()
-	r.ensureEventsLocked()
+	if err := r.ensureEventsLocked(); err != nil {
+		r.mu.Unlock()
+		return err
+	}
 	saved := replayFile{
 		Version: 1, Mode: r.modeName(), ID: r.ID, Name: r.Name, Public: r.Public,
 		AgentCnt: r.AgentCnt, Status: r.Status, WinSide: r.WinSide, AbortMsg: r.AbortMsg,
@@ -205,7 +226,7 @@ func (m *Manager) saveReplay(r *Room) error {
 	for _, s := range r.Seats {
 		saved.Seats = append(saved.Seats, replaySeat{ID: s.ID, UserName: s.UserName,
 			Team: s.Team, GameName: s.GameName, AgentIdx: s.AgentIdx,
-			Alive: s.Alive, Role: s.Role, Connected: s.Connected})
+			Alive: s.Alive, Role: s.Role, Connected: s.Connected, Expression: s.Expression, Substitute: s.Substitute})
 	}
 	for _, e := range r.Events {
 		if r.canSee(e, nil) {
@@ -240,6 +261,12 @@ func (m *Manager) saveReplay(r *Room) error {
 	return os.Rename(tmp.Name(), filepath.Join(m.archiveDir, saved.ID+".json"))
 }
 
+// 閉室直後は、閲覧者が終了理由を取得する時間を残す。
+func (r *Room) expiredLocked(now time.Time) (old, closed bool) {
+	return !r.finishedAt.IsZero() && now.Sub(r.finishedAt) >= replayRetention,
+		r.Status == StatusClosed && now.Sub(r.closedAt) >= closedRoomRetention
+}
+
 func (m *Manager) pruneExpired() {
 	m.mu.Lock()
 	var expired []string
@@ -247,12 +274,7 @@ func (m *Manager) pruneExpired() {
 	for id, r := range m.rooms {
 		r.mu.Lock()
 		m.expireLocked(r)
-		if r.Status == StatusFinished || r.Status == StatusAborted {
-			m.releaseSeatsLocked(r)
-		}
-		old := !r.finishedAt.IsZero() && now.Sub(r.finishedAt) >= replayRetention
-		// 閉室直後は閲覧者が結果を取得するため、少しだけ残す。
-		closed := r.Status == StatusClosed && now.Sub(r.closedAt) >= closedRoomRetention
+		old, closed := r.expiredLocked(now)
 		r.mu.Unlock()
 		if old || closed {
 			delete(m.rooms, id)

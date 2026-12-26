@@ -12,11 +12,12 @@ import (
 )
 
 type TalkSubmission struct {
-	Agent *model.Agent
-	Text  string
-	Note  string
-	Err   error
-	Time  time.Time
+	Agent      *model.Agent
+	Text       string
+	Note       string
+	Expression string
+	Err        error
+	Time       time.Time
 	// 切断も発言と同じチャネルで渡し、切断直前の発言が先に処理される順序を保つ
 	Disconnected bool
 }
@@ -77,7 +78,12 @@ func (s *CommunicationSession) runFreeform() {
 				// HasErrorを書くのはこの消費goroutineだけにし、*agent の読み取りとの競合を防ぐ。
 				// 切断通知は発言と同じチャネルで届くため、直前の発言より先に処理されない。
 				if submission.Disconnected || submission.Err != nil {
-					submission.Agent.HasError = true
+					if submission.Agent.TakeOver() {
+						// 自由発言はこのフェーズで打ち切り、次の投票・役職行動から代打に渡す。
+						s.remainCountMap[submission.Agent] = 0
+					} else {
+						submission.Agent.HasError = true
+					}
 				} else {
 					// 発言が拒否されても所有者へのnoteは必ず届ける
 					if submission.Note != "" {
@@ -89,6 +95,7 @@ func (s *CommunicationSession) runFreeform() {
 						turnMap[submission.Agent]++
 
 						talk := s.buildTalk(submission.Agent, submission.Text, turn, submission.Time)
+						talk.SetExpression(s.request, submission.Expression)
 						s.appendTalk(talk)
 						s.sendTalk(talk)
 						s.logTalk(talk)
@@ -110,7 +117,7 @@ func (s *CommunicationSession) runFreeform() {
 	for _, agent := range s.agents {
 		select {
 		case <-agent.Done():
-			agent.HasError = true
+			agent.HasError = !agent.TakeOver()
 		default:
 		}
 		agent.DrainMessages()
@@ -204,14 +211,15 @@ func (s *CommunicationSession) listenForTalks(ctx context.Context, agent *model.
 
 			// ターンベースと同じ解析で {"response","note"} 形式を分離する。
 			// noteを本文へ混入させないため、ここで必ずパースを通す。
-			text, note := parseAgentResponse(raw)
+			text, note, expression := parseAgentResponse(raw)
 			text = strings.TrimSpace(text)
 
 			submission := &TalkSubmission{
-				Agent: agent,
-				Text:  text,
-				Note:  note,
-				Time:  time.Now(),
+				Agent:      agent,
+				Text:       text,
+				Note:       note,
+				Expression: expression,
+				Time:       time.Now(),
 			}
 
 			select {

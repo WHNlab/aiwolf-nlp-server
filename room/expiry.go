@@ -39,9 +39,16 @@ func (m *Manager) startSweeper() {
 			interval = defaultSweepInterval
 		}
 		go func() {
-			for range time.Tick(interval) {
-				m.pruneExpired()
-				m.pruneSessions()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-m.stopSweep:
+					return
+				case <-ticker.C:
+					m.pruneExpired()
+					m.pruneSessions()
+				}
 			}
 		}()
 	})
@@ -100,12 +107,23 @@ func (m *Manager) closeRoomLocked(r *Room, reason string) {
 // releaseGameLocked は終了した試合のゲームと接続を手放す。記録は30日残るため。r.mu 保持中に呼ぶ。
 func (m *Manager) releaseGameLocked(r *Room) {
 	r.game = nil
+	for _, seat := range r.Seats {
+		if seat.Substitute == "rental" {
+			m.rentalDriver().Detach(seat)
+		}
+		seat.responder = nil
+	}
+	if driver, ok := m.rentalDriver().(substituteDriver); ok {
+		driver.EndMatch(r.ID)
+	}
 	m.releaseSeatsLocked(r)
 }
 
 // releaseSeatsLocked は招待トークンと接続を破棄する。r.mu 保持中に呼ぶ。
 func (m *Manager) releaseSeatsLocked(r *Room) {
 	for _, seat := range r.Seats {
+		// 本人の写真は対戦中だけ公開し、永続化したリプレイにも含めない。
+		seat.photo, seat.photoID = nil, ""
 		if old, ok := m.seatConns.LoadAndDelete(seat); ok {
 			old.(*model.Connection).Conn.Close()
 		}
