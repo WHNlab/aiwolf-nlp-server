@@ -21,9 +21,14 @@ const TestClientName = "aiwolf-nlp-viewer"
 func startTestServer(t *testing.T, config *model.Config) {
 	t.Helper()
 	dir := t.TempDir()
-	config.JSONLogger.OutputDir = filepath.Join(dir, "json")
-	config.GameLogger.OutputDir = filepath.Join(dir, "game")
-	config.RealtimeBroadcaster.OutputDir = filepath.Join(dir, "realtime")
+	// CI で成果物を収集するときだけ、テスト終了後もログを残す。
+	logDir := os.Getenv("AIWOLF_TEST_LOG_DIR")
+	if logDir == "" {
+		logDir = dir
+	}
+	config.JSONLogger.OutputDir = filepath.Join(logDir, "json")
+	config.GameLogger.OutputDir = filepath.Join(logDir, "game")
+	config.RealtimeBroadcaster.OutputDir = filepath.Join(logDir, "realtime")
 	if config.Matching.IsOptimize {
 		seed, err := os.ReadFile(config.Matching.OutputPath)
 		if err != nil {
