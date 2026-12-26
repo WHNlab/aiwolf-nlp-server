@@ -47,18 +47,18 @@
 `room_id` 付きのルーム接続は席トークン（レンタルAIは内部トークンも）を認証とするため、PLAYER トークンは不要です。\
 無効な PLAYER トークンや席トークンの接続は、WebSocket へのアップグレード前に `401 Unauthorized` で拒否します。
 
-以下のいずれかの方法で渡します。`/api/v1/games` はエージェント用のポート（既定 8081）で、`server.web.enable: false` の場合にのみ公開されます。
+以下のいずれかの方法で渡します。`/api/v1/games` はエージェント用のポート（既定 6667）で、`server.web.enable: false` の場合にのみ公開されます。
 
 ```bash
-curl "http://127.0.0.1:8081/api/v1/games?token=<TOKEN>"
-curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8081/api/v1/games
+curl "http://127.0.0.1:6667/api/v1/games?token=<TOKEN>"
+curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:6667/api/v1/games
 ```
 
 トークンが無い、もしくは無効な場合は `401 Unauthorized` を返します。
 
 ## ルーム API (Web UI)
 
-`server.web.enable` が `true` の場合、Web UI 用の HTTP サーバ (`server.web.host` / `server.web.port`, 既定 8080) が別ポートで起動し、以下のルーム API を公開します。人間の閲覧者は HttpOnly Cookie (`aiwolf_session`) のセッションで識別され、役職や個別のやり取りはセッションごとの閲覧権限でフィルタされます。更新系のエンドポイントは Origin ヘッダによる CSRF 対策を行います。ボディを送る場合は `Content-Type: application/json`（`; charset=` 付き可）が必要で、それ以外は `415` です。ボディは64KBまでで、超えると `413` です。
+`server.web.enable` が `true` の場合、Web UI 用の HTTP サーバ (`server.web.host` / `server.web.port`, 既定 6666) が別ポートで起動し、以下のルーム API を公開します。人間の閲覧者は HttpOnly Cookie (`aiwolf_session`) のセッションで識別され、役職や個別のやり取りはセッションごとの閲覧権限でフィルタされます。更新系のエンドポイントは Origin ヘッダによる CSRF 対策を行います。ボディを送る場合は `Content-Type: application/json`（`; charset=` 付き可）が必要で、それ以外は `415` です。ボディは64KBまでで、超えると `413` です。
 
 | エンドポイント | 説明 |
 | --- | --- |
@@ -189,7 +189,7 @@ SSEは接続直後にコメント行 `: connected` を送り、25秒ごとに `h
 `server.web.enable: false` の場合の例です。
 
 ```bash
-curl -N http://127.0.0.1:8081/api/v1/games/<GAME_ID>/events
+curl -N http://127.0.0.1:6667/api/v1/games/<GAME_ID>/events
 ```
 
 ```text

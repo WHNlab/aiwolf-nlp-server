@@ -52,8 +52,8 @@ The direction of dependency is `transport` → `orchestrator` / `room` → `logi
 
 When `server.web.enable` is `true`, a single process starts two listeners.
 
-- `server.web_socket` (default 8081): The agent-facing `/ws` and `/api/v1` (health checks, etc.). Connections carrying the `room_id` + `seat_token` query are assigned to a seat in `room.Manager` instead of the waiting room.
-- `server.web` (default 8080): The Web UI and the `/api/v1/rooms` room APIs for humans. `/ws` and `/api/v1/games` are not published here.
+- `server.web_socket` (default 6667): The agent-facing `/ws` and `/api/v1` (health checks, etc.). Connections carrying the `room_id` + `seat_token` query are assigned to a seat in `room.Manager` instead of the waiting room.
+- `server.web` (default 6666): The Web UI and the `/api/v1/rooms` room APIs for humans. `/ws` and `/api/v1/games` are not published here.
 
 Room games are created by `room.Manager` through a separate path from `matchmaking.GameManager`.\
 After the `NAME` response, the same connection reader handles Ping/Pong while waiting and passes its message channel to `Agent` when a game starts. A seat disconnected before the start returns to the unconnected state.\
@@ -148,7 +148,7 @@ The image sets `HOST` / `WEB_HOST` to `0.0.0.0`, `AIWOLF_DATA_DIR` to `/data`, a
 
 ```bash
 docker build -t aiwolf-nlp-server .
-docker run --rm -p 8080:8080 -p 8081:8081 -v aiwolf-data:/data aiwolf-nlp-server
+docker run --rm -p 6666:6666 -p 6667:6667 -v aiwolf-data:/data aiwolf-nlp-server
 ```
 
 ```bash

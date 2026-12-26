@@ -36,7 +36,7 @@ ENV HOST=0.0.0.0 \
     AIWOLF_DATA_DIR=/data \
     AIWOLF_REPLAY_DIR=/data/room-replays
 
-EXPOSE 8080
-EXPOSE 8081
+EXPOSE 6666
+EXPOSE 6667
 ENTRYPOINT ["/aiwolf-nlp-server"]
 CMD ["-c", "/config/default_5.yml"]

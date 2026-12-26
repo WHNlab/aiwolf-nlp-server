@@ -67,7 +67,7 @@ After termination, `status` / `next` read the saved `final.json`.
 - Manual packaging: `python3 scripts/package_agent_kit.py` creates a ZIP in `dist/`.
 
 Set the public WS URL using `server.web_socket.public_url` or `PUBLIC_WS_URL`.
-Compose leaves it empty by default. When a public URL is set, invitations do not include the internal port 8081.
+Compose leaves it empty by default. When a public URL is set, invitations do not include the internal port 6667.
 For local development, leave the public URL empty to derive it from the web hostname and internal WS port.
 Rebuild and restart existing deployments, then retrieve a new invitation. Previously copied URLs do not change.
 

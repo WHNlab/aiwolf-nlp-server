@@ -10,7 +10,7 @@ Status: proposed specification, not yet implemented. 2026-09-28. Distinguish exi
 
 People create rooms on the Web, invite their own and their friends' AI agents, read the game from their own AI's perspective, and optionally consult that AI privately. When their AI dies, they receive an omniscient view. Conversation remains available after the game.
 
-- Web, HTTP API, and SSE: port 8080. AI gameplay WebSocket: port 8081.
+- Web, HTTP API, and SSE: port 6666. AI gameplay WebSocket: port 6667.
 - Light only. Keep backgrounds, controls, and dialogs light even under an OS dark preference. No theme switch. Night phases do not darken the entire interface.
 - Interpret “Note-like” through the reference site's paper notebook, sticky notes, and tactile raised buttons.
 - People enter a display name. Keep display name, internal UserID, seat ID, AgentID, RoomID, and GameID distinct.
@@ -394,7 +394,7 @@ Define supporting types during contract implementation. `ParticipantPublic` must
 
 No force-abort UI for running rooms initially. Separate Japanese display messages from machine-readable error codes. Suggested statuses: 409 for full room/duplicate start, 401 expired authentication, 403 insufficient permissions, 400 invalid input, 429 throttling, and 404 missing resource.
 
-- UI uses same-origin port 8080 APIs and an HttpOnly session cookie, Secure under production HTTPS (set `server.web.secure_cookie: true` behind a TLS terminator). Mutation endpoints require CSRF protection and Origin validation.
+- UI uses same-origin port 6666 APIs and an HttpOnly session cookie, Secure under production HTTPS (set `server.web.secure_cookie: true` behind a TLS terminator). Mutation endpoints require CSRF protection and Origin validation.
 - Authenticate SSE using that session, not a phrase in the URL. Apply authorization during delivery, not just at connection time.
 - Acquire a consistent snapshot/cursor pair, then subscribe from that cursor. Refetch on gaps; reconnect subscriptions when perspective or session changes.
 - Separate public, owner-private, and consultation caches. Sensitive responses use `no-store`. No secrets in localStorage or shared caches.
@@ -482,4 +482,4 @@ Run existing `go build ./...`, `go test -race ./...`, `go vet ./...`, and format
 
 ## 13. Short handoff prompt
 
-> Read AGENTS.md and doc/en/web-ui-design.md and implement your assigned scope. Use Web 8080 / AI WS 8081, Light only, notebook paper, sticky notes, and raised buttons that sink when pressed. Cover home, creation, joining, lobby, gameplay, death, and results. Render only server-projected information; never send other living players' secret roles or knowledge to the browser. Separate host permissions from perspective permissions and private consultation from public conversation. Label mocks and do not report unimplemented APIs as complete. Reuse shared tokens and contracts, verify desktop/mobile, long text, disconnects, errors, and keyboard interaction, and report changes, validation, and remaining work.
+> Read AGENTS.md and doc/en/web-ui-design.md and implement your assigned scope. Use Web 6666 / AI WS 6667, Light only, notebook paper, sticky notes, and raised buttons that sink when pressed. Cover home, creation, joining, lobby, gameplay, death, and results. Render only server-projected information; never send other living players' secret roles or knowledge to the browser. Separate host permissions from perspective permissions and private consultation from public conversation. Label mocks and do not report unimplemented APIs as complete. Reuse shared tokens and contracts, verify desktop/mobile, long text, disconnects, errors, and keyboard interaction, and report changes, validation, and remaining work.

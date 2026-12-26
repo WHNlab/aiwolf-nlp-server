@@ -47,18 +47,18 @@ The token is an HMAC-signed JWT using the `SECRET_KEY` environment variable as t
 Room connections with `room_id` are authenticated by the seat token (plus the internal token for rental AI), so they need no PLAYER token.
 Connections with an invalid PLAYER token or seat token are rejected with `401 Unauthorized` before the WebSocket upgrade.
 
-Pass it in either of the following ways. `/api/v1/games` is served on the agent port (default 8081), only when `server.web.enable: false`.
+Pass it in either of the following ways. `/api/v1/games` is served on the agent port (default 6667), only when `server.web.enable: false`.
 
 ```bash
-curl "http://127.0.0.1:8081/api/v1/games?token=<TOKEN>"
-curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8081/api/v1/games
+curl "http://127.0.0.1:6667/api/v1/games?token=<TOKEN>"
+curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:6667/api/v1/games
 ```
 
 If the token is missing or invalid, `401 Unauthorized` is returned.
 
 ## Room API (Web UI)
 
-When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`server.web.host` / `server.web.port`, default 8080) starts and exposes the following room APIs. Human viewers are identified by an HttpOnly session cookie (`aiwolf_session`), and roles and private exchanges are filtered per session according to their viewing permission. Mutating endpoints apply a CSRF check using the Origin header. Requests with a body require `Content-Type: application/json` (`; charset=` allowed), otherwise `415`. Bodies are limited to 64 KB; larger ones get `413`.
+When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`server.web.host` / `server.web.port`, default 6666) starts and exposes the following room APIs. Human viewers are identified by an HttpOnly session cookie (`aiwolf_session`), and roles and private exchanges are filtered per session according to their viewing permission. Mutating endpoints apply a CSRF check using the Origin header. Requests with a body require `Content-Type: application/json` (`; charset=` allowed), otherwise `415`. Bodies are limited to 64 KB; larger ones get `413`.
 
 | Endpoint | Description |
 | --- | --- |
@@ -189,7 +189,7 @@ The stream ends when the game finishes. A `heartbeat` event is also sent every 2
 This example assumes `server.web.enable: false`.
 
 ```bash
-curl -N http://127.0.0.1:8081/api/v1/games/<GAME_ID>/events
+curl -N http://127.0.0.1:6667/api/v1/games/<GAME_ID>/events
 ```
 
 ```text
