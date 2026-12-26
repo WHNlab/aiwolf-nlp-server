@@ -15,6 +15,7 @@ const (
 	sessionIdleTTL        = 24 * time.Hour
 	defaultSweepInterval  = 30 * time.Second
 	maxActiveRooms        = 100
+	maxActiveRoomsPerUser = 5
 	maxSessions           = 10000
 	maxSubscribersPerRoom = 100
 
@@ -120,6 +121,19 @@ func (m *Manager) activeRoomsLocked() int {
 	for _, r := range m.rooms {
 		r.mu.Lock()
 		if r.Status == StatusWaiting || r.Status == StatusStarting || r.Status == StatusRunning {
+			n++
+		}
+		r.mu.Unlock()
+	}
+	return n
+}
+
+// userActiveRoomsLocked は利用者が主催する待機中・進行中のルーム数を返す。m.mu 保持中に呼ぶ。
+func (m *Manager) userActiveRoomsLocked(userID string) int {
+	n := 0
+	for _, r := range m.rooms {
+		r.mu.Lock()
+		if r.HostID == userID && (r.Status == StatusWaiting || r.Status == StatusStarting || r.Status == StatusRunning) {
 			n++
 		}
 		r.mu.Unlock()

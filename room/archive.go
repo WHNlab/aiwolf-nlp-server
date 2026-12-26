@@ -40,7 +40,28 @@ type replayFile struct {
 	FinishedAt time.Time      `json:"finished_at"`
 	Roles      map[string]int `json:"roles"`
 	Seats      []replaySeat   `json:"seats"`
-	Events     []Event        `json:"events"`
+	// seq は一覧用に履歴の末尾を覚える。イベントは閲覧時に読み直すため起動時は使わない。
+	Seq    int     `json:"seq,omitempty"`
+	Events []Event `json:"events"`
+}
+
+// replaySummary は起動時にイベント本文をメモリに展開しないための概要部。
+// replayFile と同じキーから読み、events だけを捨てる。
+type replaySummary struct {
+	Version    int            `json:"version"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	Public     bool           `json:"public"`
+	AgentCnt   int            `json:"agent_count"`
+	Status     Status         `json:"status"`
+	WinSide    string         `json:"win_side"`
+	AbortMsg   string         `json:"abort_message"`
+	Day        int            `json:"day"`
+	CreatedAt  time.Time      `json:"created_at"`
+	FinishedAt time.Time      `json:"finished_at"`
+	Roles      map[string]int `json:"roles"`
+	Seats      []replaySeat   `json:"seats"`
+	Seq        int            `json:"seq"`
 }
 
 // InitArchive は既存の対戦記録を読み込み、保存先の問題を起動時に検出する。
@@ -77,7 +98,7 @@ func (m *Manager) InitArchive() error {
 			slog.Warn("対戦記録を読み込めませんでした", "path", path, "error", err)
 			continue
 		}
-		var saved replayFile
+		var saved replaySummary
 		if err := json.Unmarshal(data, &saved); err != nil || saved.Version != 1 || saved.ID != id ||
 			(saved.Status != StatusFinished && saved.Status != StatusAborted) || saved.FinishedAt.IsZero() {
 			slog.Warn("不正な対戦記録を読み飛ばしました", "path", path)
@@ -94,19 +115,24 @@ func (m *Manager) InitArchive() error {
 			Status: saved.Status, WinSide: saved.WinSide, AbortMsg: saved.AbortMsg,
 			day: saved.Day, createdAt: saved.CreatedAt, finishedAt: saved.FinishedAt,
 			archived: true, archivedRoles: saved.Roles, Members: map[string]*Member{},
-			Events: make([]*Event, 0, len(saved.Events)), subs: map[int]*subscriber{},
+			Events: []*Event{}, subs: map[int]*subscriber{},
 			phase: model.PublicPhaseFinished,
+			seq:   saved.Seq, eventsLazy: true, manager: m,
 		}
 		for _, seat := range saved.Seats {
 			r.Seats = append(r.Seats, &Seat{ID: seat.ID, UserName: seat.UserName, Team: seat.Team,
 				GameName: seat.GameName, AgentIdx: seat.AgentIdx, Alive: seat.Alive,
 				Role: seat.Role, Connected: seat.Connected})
 		}
-		for i := range saved.Events {
-			e := saved.Events[i]
-			r.Events = append(r.Events, &e)
-			if e.Seq > r.seq {
-				r.seq = e.Seq
+		if r.seq == 0 {
+			// seq 未記録の旧ファイルだけ、末尾のseqを取るため一度展開する。
+			var legacy replayFile
+			if err := json.Unmarshal(data, &legacy); err == nil {
+				for i := range legacy.Events {
+					if legacy.Events[i].Seq > r.seq {
+						r.seq = legacy.Events[i].Seq
+					}
+				}
 			}
 		}
 		m.rooms[r.ID] = r
@@ -114,17 +140,65 @@ func (m *Manager) InitArchive() error {
 	return nil
 }
 
+// ensureEventsLocked はアーカイブ済みルームのイベントを閲覧時にだけ読み込む。r.mu 保持中に呼ぶ。
+// 読み込みに失敗した記録は空のままにし、閲覧ごとの読み直しはしない。
+func (r *Room) ensureEventsLocked() {
+	if !r.eventsLazy {
+		return
+	}
+	r.eventsLazy = false
+	if r.manager == nil || r.manager.archiveDir == "" {
+		return
+	}
+	path := filepath.Join(r.manager.archiveDir, r.ID+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		slog.Warn("対戦記録のイベントを読み込めませんでした", "path", path, "error", err)
+		return
+	}
+	var saved replayFile
+	if err := json.Unmarshal(data, &saved); err != nil || saved.ID != r.ID {
+		slog.Warn("対戦記録のイベントを読み込めませんでした", "path", path, "error", err)
+		return
+	}
+	// 記録へ保存されない限定公開・個別イベントはメモリに残っているため、seq順に併合する。
+	merged := make([]*Event, 0, len(saved.Events)+len(r.Events))
+	i, j := 0, 0
+	for i < len(saved.Events) && j < len(r.Events) {
+		if saved.Events[i].Seq <= r.Events[j].Seq {
+			merged = append(merged, &saved.Events[i])
+			i++
+		} else {
+			merged = append(merged, r.Events[j])
+			j++
+		}
+	}
+	for ; i < len(saved.Events); i++ {
+		merged = append(merged, &saved.Events[i])
+	}
+	for ; j < len(r.Events); j++ {
+		merged = append(merged, r.Events[j])
+	}
+	r.Events = merged
+	for _, e := range saved.Events {
+		if e.Seq > r.seq {
+			r.seq = e.Seq
+		}
+	}
+}
+
 func (m *Manager) saveReplay(r *Room) error {
 	if m.archiveDir == "" {
 		return fmt.Errorf("対戦記録の保存先が初期化されていません")
 	}
 	r.mu.Lock()
+	r.ensureEventsLocked()
 	saved := replayFile{
 		Version: 1, ID: r.ID, Name: r.Name, Public: r.Public,
 		AgentCnt: r.AgentCnt, Status: r.Status, WinSide: r.WinSide, AbortMsg: r.AbortMsg,
 		Day: r.day, CreatedAt: r.createdAt, FinishedAt: r.finishedAt,
 		Roles: r.roleMap(), Seats: make([]replaySeat, 0, len(r.Seats)),
-		Events: make([]Event, 0, len(r.Events)),
+		Seq: r.seq, Events: make([]Event, 0, len(r.Events)),
 	}
 	for _, s := range r.Seats {
 		saved.Seats = append(saved.Seats, replaySeat{ID: s.ID, UserName: s.UserName,

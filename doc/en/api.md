@@ -88,7 +88,7 @@ The viewpoint (`viewer.view_mode`) is one of `public` / `agent` / `omniscient`.+
 
 After a game starts, a seat owner sees their own agent's role and private information automatically through the session cookie created on joining. Spectators remain in the public view. Rooms created with `is_public: false` are omitted from listings and search but can be opened by anyone who knows the RoomID. After the game, both public and private rooms can be viewed by RoomID from the omniscient perspective.
 
-Completed and aborted matches retain publicly viewable events and seat information as JSON for 30 days. Private consultations, connection tokens, key phrases, and cookies are never archived. Match pages and histories survive a restart; running matches and private consultations do not. Set `AIWOLF_REPLAY_DIR` to choose the storage path (default `./data/room-replays`). Docker Compose mounts a persistent volume at `/data`. Expired files are removed at startup or when rooms are accessed.
+Completed and aborted matches retain publicly viewable events and seat information as JSON for 30 days. Private consultations, connection tokens, key phrases, and cookies are never archived. Match pages and histories survive a restart; running matches and private consultations do not. Only the summary is loaded at startup; event bodies are loaded when a history or match page is opened. Set `AIWOLF_REPLAY_DIR` to choose the storage path (default `./data/room-replays`). Docker Compose mounts a persistent volume at `/data`. Expired files are removed at startup or when rooms are accessed.
 
 When execution or attack confirms a death, the seat status, owner perspective, and advice permission update with that event. A successfully guarded agent remains alive.
 
@@ -103,7 +103,7 @@ The following exceptions apply to visibility during a game.
 - A waiting room closes one hour after creation. A room with a rental AI seat closes ten minutes after its first rental reservation (re-reserving does not extend it, and no new rental can be reserved after that deadline). Closing discards invitation tokens, disconnects agents, and sets `abort_reason`. Closed rooms are removed five minutes later.
 - Leaving a seat revokes its invitation token; the next user gets a new one. Agents cannot connect to a seat nobody owns.
 - Room creation is limited to 30 per ten minutes per client IP (429 when exceeded). `X-Forwarded-For` is not consulted, so **behind a reverse proxy all users share this limit**. Add a per-IP limit in the proxy if needed.
-- At most 100 waiting or running rooms can exist (503), and each room accepts 100 event stream connections (429).
+- At most 100 waiting or running rooms can exist, and each user can host at most 5 of them (503). Each room accepts 100 event stream connections (429).
 - Advice is limited to 1000 characters per message, 5 messages per minute and 50 per match for each seat (429). A rental AI keeps the newest 10 unread messages (4000 characters in total) until it generates a response successfully.
 - A session that belongs to no room is discarded after 24 idle hours. When 10000 sessions exist, the oldest ones that belong to no room are discarded.
 

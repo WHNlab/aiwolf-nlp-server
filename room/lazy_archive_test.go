@@ -1,0 +1,136 @@
+package room
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aiwolfdial/aiwolf-nlp-server/model"
+	"github.com/oklog/ulid/v2"
+)
+
+func TestUserRoomLimitBlocksOnlyTheSameHost(t *testing.T) {
+	m, _ := newBatchRentalManager(t)
+	host, _ := m.GetOrCreateSession("")
+	rooms := make([]*Room, 0, maxActiveRoomsPerUser)
+	for range maxActiveRoomsPerUser {
+		r, err := m.CreateRoom(host, CreateParams{UserName: "主催者", AgentCount: 5, Mode: "spectate"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rooms = append(rooms, r)
+	}
+	if _, err := m.CreateRoom(host, CreateParams{UserName: "主催者", AgentCount: 5, Mode: "spectate"}); err != ErrTooManyUserRooms {
+		t.Fatalf("利用者別の上限を超えて作成できました: %v", err)
+	}
+	other, _ := m.GetOrCreateSession("")
+	if _, err := m.CreateRoom(other, CreateParams{UserName: "別人", AgentCount: 5, Mode: "spectate"}); err != nil {
+		t.Fatalf("他人の作成まで拒否しました: %v", err)
+	}
+	if err := m.Close(rooms[0], host); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateRoom(host, CreateParams{UserName: "主催者", AgentCount: 5, Mode: "spectate"}); err != nil {
+		t.Fatalf("閉室後に作成できません: %v", err)
+	}
+}
+
+// 起動時にイベント本文を読まず、履歴の要求で読み込むことを確認する。
+func TestInitArchiveKeepsEventsOnDisk(t *testing.T) {
+	g, _, _ := visibilityRoom(true)
+	g.OnTalk("g", 1, model.R_TALK, model.TalkView{Day: 1, Agent: model.AgentView{Idx: 1}, Text: "質問です"}, nil, model.GameState{})
+	g.OnVote("g", 1, model.AgentView{Idx: 1}, model.AgentView{Idx: 2}, model.GameState{})
+	g.room.day = 2 // 翌日に公開される投票を記録へ含める
+	g.room.Status, g.room.finishedAt = StatusFinished, time.Now()
+
+	dir := t.TempDir()
+	saver := &Manager{archiveDir: dir}
+	if err := saver.saveReplay(g.room); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AIWOLF_REPLAY_DIR", dir)
+	m := &Manager{rooms: map[string]*Room{}}
+	if err := m.InitArchive(); err != nil {
+		t.Fatal(err)
+	}
+	r := m.rooms[g.room.ID]
+	if r == nil {
+		t.Fatal("対戦記録が復元されませんでした")
+	}
+	if len(r.Events) != 0 || !r.eventsLazy {
+		t.Fatal("起動時にイベント本文を読み込みました")
+	}
+	if r.seq != 2 {
+		t.Fatalf("履歴の末尾が失われました: seq=%d", r.seq)
+	}
+	events, cursor := m.History(r, nil, 0)
+	if len(events) != 2 || cursor != 2 || r.eventsLazy {
+		t.Fatalf("閲覧時にイベントを読み込めませんでした: events=%d cursor=%d lazy=%v", len(events), cursor, r.eventsLazy)
+	}
+	if _, seq := m.History(r, nil, 0); seq != 2 {
+		t.Fatal("2回目の閲覧で履歴が壊れました")
+	}
+}
+
+// seq 未記録の旧フォーマットも末尾のseqから復元できることを確認する。
+func TestInitArchiveReadsLegacyFileWithoutSeq(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AIWOLF_REPLAY_DIR", dir)
+	id := ulid.Make().String()
+	legacy := replayFile{
+		Version: 1, ID: id, Name: "旧形式", AgentCnt: 5, Status: StatusFinished,
+		FinishedAt: time.Now(), Seats: []replaySeat{},
+		Events: []Event{{Seq: 1, Type: "day", Day: 1}, {Seq: 7, Type: "result", Day: 1}},
+	}
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, id+".json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{rooms: map[string]*Room{}}
+	if err := m.InitArchive(); err != nil {
+		t.Fatal(err)
+	}
+	r := m.rooms[id]
+	if r == nil || r.seq != 7 || !r.eventsLazy {
+		t.Fatalf("旧形式の記録を復元できませんでした: room=%v seq=%d", r != nil, r.seq)
+	}
+	events, _ := m.History(r, nil, 0)
+	if len(events) != 2 {
+		t.Fatalf("旧形式のイベントを読み込めませんでした: %d", len(events))
+	}
+}
+
+// 読み込みはr.muで直列化されるため、並行の閲覧で壊れないことをrace検出器で確認する。
+func TestLazyHistoryIsRaceFree(t *testing.T) {
+	g, _, _ := visibilityRoom(false)
+	g.OnTalk("g", 1, model.R_TALK, model.TalkView{Day: 1, Agent: model.AgentView{Idx: 1}, Text: "並行テスト"}, nil, model.GameState{})
+	g.room.Status, g.room.finishedAt = StatusFinished, time.Now()
+	dir := t.TempDir()
+	saver := &Manager{archiveDir: dir}
+	if err := saver.saveReplay(g.room); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AIWOLF_REPLAY_DIR", dir)
+	m := &Manager{rooms: map[string]*Room{}}
+	if err := m.InitArchive(); err != nil {
+		t.Fatal(err)
+	}
+	r := m.rooms[g.room.ID]
+	var wg sync.WaitGroup
+	wg.Add(8)
+	for range 8 {
+		go func() {
+			defer wg.Done()
+			if events, _ := m.History(r, nil, 0); len(events) != 1 {
+				t.Error("履歴を読み込めませんでした")
+			}
+		}()
+	}
+	wg.Wait()
+}
