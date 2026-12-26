@@ -239,12 +239,13 @@ func (a *Agent) sendOnline(packet Packet, actionTimeout, responseTimeout, accept
 		slog.Error("パケットの送信に失敗しました", "error", err)
 		return "", err
 	}
-	slog.Info("パケットを送信しました", "agent", a.String(), "packet", packet)
+	// 個別の助言や接続情報を通常のサーバーログに残さない。
+	slog.Info("パケットを送信しました", "agent", a.String(), "request", packet.Request.String())
 	if packet.Request.RequireResponse {
 		data, err := a.receive(actionTimeout + acceptableTimeout)
 		if err == nil {
 			response := strings.ReplaceAll(string(data), "\n", "")
-			slog.Info("レスポンスを受信しました", "agent", a.String(), "response", response)
+			slog.Info("レスポンスを受信しました", "agent", a.String(), "request", packet.Request.String())
 			return response, nil
 		}
 		// 読み取りエラーはクローズコードによらず切断とみなす。NAME確認はタイムアウト時のみ。
@@ -286,10 +287,10 @@ func (a *Agent) sendOnline(packet Packet, actionTimeout, responseTimeout, accept
 				return "", err
 			}
 			if strings.TrimRight(string(data), "\n") == a.OriginalName {
-				slog.Info("NAMEリクエストのレスポンスを受信しました", "agent", a.String(), "response", string(data))
+				slog.Info("NAMEリクエストのレスポンスを受信しました", "agent", a.String())
 				return "", errors.New("リクエストのレスポンス受信がタイムアウトしました")
 			}
-			slog.Warn("NAMEリクエストのレスポンスと一致しない本文を読み捨てました", "agent", a.String(), "response", string(data))
+			slog.Warn("NAMEリクエストのレスポンスと一致しない本文を読み捨てました", "agent", a.String())
 		}
 	}
 	return "", nil

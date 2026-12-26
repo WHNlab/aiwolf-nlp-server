@@ -113,6 +113,8 @@ After a game starts, a seat owner sees their own agent's role and private inform
 
 Completed and aborted matches retain publicly viewable events and seat information as JSON for 30 days. Private consultations, connection tokens, key phrases, and cookies are never archived. Match pages and histories survive a restart; running matches and private consultations do not. Only the summary is loaded at startup; event bodies are loaded when a history or match page is opened. Set `AIWOLF_REPLAY_DIR` to choose the storage path (default `./data/room-replays`). Docker Compose mounts a persistent volume at `/data`. Expired files are removed at startup or when rooms are accessed.
 
+Requests sent to the match logger omit `owner_messages`, `key_phrase` and `viewer_url`. For extended replies, the logger receives the `response` text. The private `note` goes to the owner notification channel only.
+
 When execution or attack confirms a death, the seat status, owner perspective, and advice permission update with that event. A successfully guarded agent remains alive.
 
 The following exceptions apply to visibility during a game.

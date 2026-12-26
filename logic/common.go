@@ -161,19 +161,31 @@ func (g *Game) requestWithExpression(agent *model.Agent, request model.Request) 
 	default:
 		return "", "", errors.New("一致するリクエストがありません")
 	}
-	reqBytes, _ := json.Marshal(packet)
-	g.obs.OnRequest(g.id, agent.View(), reqBytes)
+	g.obs.OnRequest(g.id, agent.View(), observerRequest(packet))
 	resp, err := agent.SendPacket(packet, g.ruleset.ActionTimeout(), g.ruleset.ResponseTimeout(), g.ruleset.AcceptableTimeout())
-	g.obs.OnResponse(g.id, agent.View(), resp, err)
-	if err != nil {
-		return resp, "", err
-	}
-	// {"response","note"} 形式なら応答本文と所有者へのメモに分離する。
+	// 個別相談を記録用の応答から分離し、メモは所有者用の通知だけへ送る。
 	text, note, expression := parseAgentResponse(resp)
+	g.obs.OnResponse(g.id, agent.View(), text, err)
+	if err != nil {
+		return text, "", err
+	}
 	if note != "" {
 		g.obs.OnOwnerMessage(g.id, g.currentDay, agent.View(), note)
 	}
 	return text, expression, nil
+}
+
+// 対戦ログには非公開ルームのURLや席の認証情報、本人とAIの相談を含めない。
+func observerRequest(packet model.Packet) json.RawMessage {
+	if packet.Info != nil {
+		info := *packet.Info
+		info.ViewerURL = ""
+		info.KeyPhrase = ""
+		info.OwnerMessages = nil
+		packet.Info = &info
+	}
+	data, _ := json.Marshal(packet)
+	return data
 }
 
 // parseAgentResponse は拡張応答 {"response": "...", "note": "..."} を受け付ける。
