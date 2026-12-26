@@ -211,3 +211,18 @@ test('対戦中の代打への交代は生存中の自席だけで操作でき�
   assert.doesNotMatch(rightPanelHtml(room), /id="handoff"|id="btn-muse"|id="consult-form"/);
   assert.match(resultHtml({...room,status:'finished'}), /途中から代打 · ミナ/);
 });
+
+import { replayTimeline, carryPosition } from '../static/replay.js';
+
+test('推理再生中は囁きや役職行動を再生位置・効果音・場面ジャンプに数えず、最後に全記録を開く', () => {
+  const events = ['day','talk','whisper','divine_result','attack_vote','guard','owner_note','execute','result','game_end']
+    .map((type,i)=>({seq:i+1,type,day:1}));
+  const visible = replayTimeline(events,false);
+  assert.deepEqual(visible.map(e=>e.type),['day','talk','execute','game_end']);
+  assert.deepEqual(scenes(visible),[['1日目 · 朝',1],['1日目 · 投票・追放',3],['決着',4]]);
+  assert.equal(carryPosition(events,6,visible),2);
+  assert.equal(carryPosition(visible,3,events),8);
+  assert.deepEqual(replayTimeline(events,true), events);
+  assert.deepEqual(replayFrame(room,visible,3,false,events).events,visible.slice(0,3));
+  assert.deepEqual(replayFrame(room,visible,4,false,events).events,events);
+});

@@ -3,7 +3,7 @@ import { notice, resultHtml } from './effects.js?v=__ASSET_VERSION__';
 import { updateViewBadge, viewBadge, $, app, state, toast, roleLabel, escapeHtml } from './common.js?v=__ASSET_VERSION__';
 import { stageHtml } from './tabletop.js?v=__ASSET_VERSION__';
 import { HistoryDrawer } from './history.js?v=__ASSET_VERSION__';
-import { REPLAYABLE_STATUS, visibleTimeline, replayFrame, scenes, newerCount, phaseAt, bannerText, replayDelayFor, resumePosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
+import { REPLAYABLE_STATUS, visibleTimeline, replayTimeline, replayFrame, scenes, newerCount, phaseAt, bannerText, replayDelayFor, resumePosition, endedWhileWatching } from './replay.js?v=__ASSET_VERSION__';
 import { receipt, resultLabel, teamLabel, shareUrl, roomUrl } from './lobby.js?v=__ASSET_VERSION__';
 import { rightPanelHtml, bindOwner } from './owner.js?v=__ASSET_VERSION__';
 import { play, eventCue } from './sound.js?v=__ASSET_VERSION__';
@@ -110,12 +110,13 @@ export function renderMatch(data, hasNewEvents = false, previousRoom = null, mod
     app.onclick = handleMatchClick;
   }
   const ui = matchUI;
-  const timeline = visibleTimeline(state.events);
+  const replayable = REPLAYABLE_STATUS.includes(data.status);
+  const allEvents = visibleTimeline(state.events);
+  const timeline = replayable ? replayTimeline(allEvents,ui.god) : allEvents;
   ui.pos = resumePosition(ui.timeline, ui.pos, timeline, data.status);
   ui.timeline = timeline;
   ui.total = timeline.length;
 
-  const replayable = REPLAYABLE_STATUS.includes(data.status);
   if (endedWhileWatching(ui.status, data.status)) {
     clearTimeout(ui.liveTimer);
     ui.liveTimer = null;
@@ -123,7 +124,7 @@ export function renderMatch(data, hasNewEvents = false, previousRoom = null, mod
     ui.pos = ui.total;
     ui.pin = null;
   }
-  const { room: view, events } = replayable ? replayFrame(data,timeline,ui.pos,ui.god) : {room:data,events:timeline.slice(0,ui.pos)};
+  const { room: view, events } = replayable ? replayFrame(data,timeline,ui.pos,ui.god,allEvents) : {room:data,events:timeline.slice(0,ui.pos)};
   ui.viewEvents = events;
   ui.viewRoom = view;
   updateViewBadge(view.viewer);
@@ -273,7 +274,7 @@ function updateReplayBar(ui, data) {
     ui.replayBarKey = 'bar';
     slot.innerHTML = `<div class="replay-bar paper" aria-label="対戦記録の再生">
       <button class="btn btn--small" data-action="reveal"></button>
-      <select aria-label="場面ジャンプ" id="jump"><option value="">場面ジャンプ</option>${scenes(ui.timeline).map(([label,pos]) => `<option value="${pos}">${label}</option>`).join('')}</select>
+      <select aria-label="場面ジャンプ" id="jump"></select>
       <div class="replay-status"><span class="replay-dot" aria-hidden="true"></span><span id="replay-label"></span></div>
       <input type="range" id="replay-range" min="0" max="${ui.total}" value="0" step="1" aria-label="再生位置">
       <div class="replay-controls">
@@ -290,6 +291,11 @@ function updateReplayBar(ui, data) {
     };
     slot.querySelector('#replay-range').addEventListener('input', e => replaySeek(ui, Number(e.target.value)));
     slot.querySelector('#replay-speed').addEventListener('change', e => { ui.replay.speed = Number(e.target.value) || 1; });
+  }
+  const sceneKey = `${ui.god}:${ui.total}`;
+  if (ui.sceneKey !== sceneKey) {
+    ui.sceneKey = sceneKey;
+    $('#jump').innerHTML = '<option value="">場面ジャンプ</option>' + scenes(ui.timeline).map(([label,pos]) => `<option value="${pos}">${escapeHtml(label)}</option>`).join('');
   }
   $('[data-action="reveal"]').textContent = ui.god ? '推理に戻る' : '★ 神視点に変更（ネタバレ）';
   const label = $('#replay-label');
@@ -405,7 +411,12 @@ function handleMatchClick(e) {
   } else if (action === 'choose') chooseReplay(state.room);
   else if (action === 'reveal') {
     ui.god = !ui.god;
+    ui.pin = null;
+    ui.channel = 'talk';
+    clearTimeout(ui.replayTimer);
+    ui.replayTimer = null;
     renderMatch(state.room);
+    scheduleReplay(ui);
   } else if (action === 'pin' || action === 'quote') {
     const speech = ui.viewEvents.find(e => e.seq === Number(button.dataset.seq));
     if (!speech) return;

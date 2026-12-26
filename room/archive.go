@@ -152,25 +152,24 @@ func (r *Room) unloadEventsLocked() {
 }
 
 // ensureEventsLocked はアーカイブ済みルームのイベントを閲覧時にだけ読み込む。r.mu 保持中に呼ぶ。
-// 読み込みに失敗した記録は空のままにし、閲覧ごとの読み直しはしない。
-func (r *Room) ensureEventsLocked() {
+// 復旧後に読み直せるよう、全履歴を組み立てるまで未読のままにする。
+func (r *Room) ensureEventsLocked() error {
 	if !r.eventsLazy {
-		return
+		return nil
 	}
-	r.eventsLazy = false
 	if r.manager == nil || r.manager.archiveDir == "" {
-		return
+		return ErrReplayUnavailable
 	}
 	path := filepath.Join(r.manager.archiveDir, r.ID+".json")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		slog.Warn("対戦記録のイベントを読み込めませんでした", "path", path, "error", err)
-		return
+		slog.Warn("対戦記録のイベントを読み込めませんでした", "room", r.ID, "error", err)
+		return ErrReplayUnavailable
 	}
 	var saved replayFile
-	if err := json.Unmarshal(data, &saved); err != nil || saved.ID != r.ID {
-		slog.Warn("対戦記録のイベントを読み込めませんでした", "path", path, "error", err)
-		return
+	if err := json.Unmarshal(data, &saved); err != nil || saved.ID != r.ID || saved.Version != 1 {
+		slog.Warn("対戦記録のイベント形式が不正です", "room", r.ID, "error", err)
+		return ErrReplayUnavailable
 	}
 	// OnlyIdxは公開ファイルに残らない。終了時も本人が生前に知った判定だけを復元する。
 	for i := range saved.Events {
@@ -204,6 +203,8 @@ func (r *Room) ensureEventsLocked() {
 		merged = append(merged, r.Events[j])
 	}
 	r.Events = merged
+	r.eventsLazy = false
+	return nil
 }
 
 func (m *Manager) saveReplay(r *Room) error {
@@ -211,7 +212,10 @@ func (m *Manager) saveReplay(r *Room) error {
 		return fmt.Errorf("対戦記録の保存先が初期化されていません")
 	}
 	r.mu.Lock()
-	r.ensureEventsLocked()
+	if err := r.ensureEventsLocked(); err != nil {
+		r.mu.Unlock()
+		return err
+	}
 	saved := replayFile{
 		Version: 1, Mode: r.modeName(), ID: r.ID, Name: r.Name, Public: r.Public,
 		AgentCnt: r.AgentCnt, Status: r.Status, WinSide: r.WinSide, AbortMsg: r.AbortMsg,

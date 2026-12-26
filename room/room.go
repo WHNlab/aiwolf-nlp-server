@@ -42,6 +42,7 @@ var (
 	ErrRoomFull          = errors.New("参加枠が埋まっています")
 	ErrAlreadyStarted    = errors.New("ゲームは既に開始されています")
 	ErrNotRunning        = errors.New("ゲームが進行中ではありません")
+	ErrReplayUnavailable = errors.New("対戦記録を読み込めません。時間をおいて再試行してください")
 	ErrDuplicatePlayer   = errors.New("同じ戦績の別の端末がすでに参加しています")
 	ErrNotReady          = errors.New("まだ開始できません")
 	ErrNotHost           = errors.New("ホストのみ実行できます")
@@ -553,7 +554,9 @@ func (r *Room) privateViewLocked(sess *Session) map[string]any {
 	if seat == nil || r.Status == StatusWaiting || r.Status == StatusStarting {
 		return nil
 	}
-	r.ensureEventsLocked()
+	if err := r.ensureEventsLocked(); err != nil {
+		return nil
+	}
 	out := map[string]any{
 		"agent_idx": seat.AgentIdx,
 		"role":      seat.Role,

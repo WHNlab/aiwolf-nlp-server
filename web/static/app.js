@@ -44,8 +44,8 @@ async function renderRoom(roomId, revision = state.revision) {
   try { data = await api('/api/v1/rooms/' + roomId); }
   catch (e) {
     if (revision !== state.revision) return;
-    app.innerHTML = `<div class="page"><div class="paper panel empty">${escapeHtml(e.message)}</div></div>`;
-    return;
+    if (e.status === 404) return showRoomGone();
+    return showLoadError(roomId, revision, false);
   }
   if (revision !== state.revision) return;
   state.room = data;
@@ -53,7 +53,12 @@ async function renderRoom(roomId, revision = state.revision) {
   if (!REPLAYABLE_STATUS.includes(data.status)) updateViewBadge(data.viewer);
 
   if (!data.viewer.joined && ['waiting', 'starting', 'running'].includes(data.status)) return renderJoin(data);
-  try { await refreshHistory(roomId, 0); } catch (_) { /* 通知の再接続時に再取得する */ }
+  try { await refreshHistory(roomId, 0); }
+  catch (_) {
+    if (revision !== state.revision) return;
+    if (['finished','aborted'].includes(data.status)) return showLoadError(roomId, revision, true);
+    // 対戦中なら通知の再接続時に再取得する。
+  }
   if (revision !== state.revision) return;
   renderRoomView(data);
   if (['waiting', 'starting', 'running'].includes(data.status)) subscribeEvents(roomId);
@@ -171,8 +176,10 @@ function renderJoin(data) {
 }
 
 async function refreshHistory(roomId, cursor, current = null) {
+  const revision = state.revision;
   const d = await api(`/api/v1/rooms/${roomId}/history?cursor=${cursor}`);
-  if (state.room?.room_id !== roomId || (current && !current.active)) return 0;
+  if (revision !== state.revision || state.room?.room_id !== roomId || (current && !current.active)) return 0;
+  if (!Array.isArray(d.events) || !Number.isInteger(d.cursor)) throw Error('履歴を読み込めませんでした');
   // 「Over」は会話ではなくターン終了の制御語なので、表示用の履歴からだけ除く。
   const incoming = (d.events || []).filter(e => !isHiddenControlEvent(e));
   if (cursor === 0) state.events = incoming;
@@ -204,6 +211,31 @@ function stopUpdates() {
   feed.conn.close();
   feed = null;
   state.sync = state.switchView = null;
+}
+
+function showLoadError(roomId, revision, history) {
+  stopUpdates();
+  stopLobby();
+  closeAvatar();
+  clearMuse();
+  destroyMatch();
+  app.onclick = null;
+  viewBadge.hidden = connBadge.hidden = true;
+  document.body.dataset.page = 'room';
+  document.body.classList.remove('connection-lost');
+  app.innerHTML = `<section class="page"><div class="paper panel empty">
+    <h2 role="alert">${history ? '対戦記録' : 'ルーム'}を読み込めませんでした</h2>
+    <p>通信を確認し、少し待ってからもう一度お試しください。</p>
+    <div class="steps"><button class="btn btn--primary" id="retry-history">再読み込み</button><a class="btn" href="#/">表紙へ</a></div>
+  </div></section>`;
+  const retry = $('#retry-history');
+  retry.focus({preventScroll:true});
+  retry.onclick = () => {
+    if (state.revision !== revision) return;
+    retry.disabled = true;
+    retry.textContent = '読み込み中…';
+    renderRoom(roomId,revision);
+  };
 }
 
 function showRoomGone() {
@@ -257,7 +289,14 @@ async function syncRoom(current) {
       const changed = roomViewKey(state.room) !== roomViewKey(fresh);
       let newEvents = 0;
       if (reload || viewChanged || fresh.cursor > state.cursor) {
-        newEvents = await refreshHistory(current.roomId, reload || viewChanged ? 0 : state.cursor, current);
+        try {
+          newEvents = await refreshHistory(current.roomId, reload || viewChanged ? 0 : state.cursor, current);
+        } catch (error) {
+          if (!current.active) return;
+          if (['finished','aborted'].includes(fresh.status)) return showLoadError(current.roomId, state.revision, true);
+          current.reload = true;
+          throw error;
+        }
         if (!current.active) return;
       }
       const previousRoom = state.room;

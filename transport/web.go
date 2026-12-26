@@ -237,7 +237,7 @@ var errorStatuses = []struct {
 	{http.StatusConflict, []error{room.ErrDuplicatePlayer, room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired, room.ErrNotReady, room.ErrNotRunning, room.ErrRentalInUse}},
 	{http.StatusTooManyRequests, []error{room.ErrCreateRateLimited, room.ErrAdviceRateLimited, room.ErrAdviceLimit}},
 	{http.StatusUnauthorized, []error{room.ErrInvalidPhrase, room.ErrInvalidToken}},
-	{http.StatusServiceUnavailable, []error{room.ErrTooManyRooms, room.ErrTooManyUserRooms, room.ErrRentalUnavailable, room.ErrRentalSlots, room.ErrShuttingDown, rental.ErrNoWorkers, rental.ErrUnavailable}},
+	{http.StatusServiceUnavailable, []error{room.ErrReplayUnavailable, room.ErrTooManyRooms, room.ErrTooManyUserRooms, room.ErrRentalUnavailable, room.ErrRentalSlots, room.ErrShuttingDown, rental.ErrNoWorkers, rental.ErrUnavailable}},
 }
 
 func errorStatus(err error) int {
@@ -433,7 +433,11 @@ func (s *Server) handleRoomHistory(c *gin.Context) {
 			cursor = n
 		}
 	}
-	events, seq := s.roomManager.History(r, sess, cursor)
+	events, seq, err := s.roomManager.ReadHistory(r, sess, cursor)
+	if err != nil {
+		jsonError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"events": events, "cursor": seq})
 }
 
@@ -502,7 +506,11 @@ func (s *Server) handleListConsultations(c *gin.Context) {
 		return
 	}
 	sess, _ := s.session(c)
-	events, _ := s.roomManager.History(r, sess, 0)
+	events, _, err := s.roomManager.ReadHistory(r, sess, 0)
+	if err != nil {
+		jsonError(c, err)
+		return
+	}
 	out := []map[string]any{}
 	for _, e := range events {
 		if e.Type != "owner_advice" && e.Type != "owner_note" {

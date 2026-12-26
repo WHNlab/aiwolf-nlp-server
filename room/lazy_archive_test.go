@@ -182,3 +182,49 @@ func TestLazyHistoryIsRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestUnavailableHistoryCanBeRetried(t *testing.T) {
+	g, owner, _ := visibilityRoom(true)
+	r := g.room
+	g.OnTalk("", 1, model.R_TALK, model.TalkView{Agent: model.AgentView{Idx: 1}, Text: "発言"}, nil, model.GameState{})
+	g.OnOwnerMessage("", 1, model.AgentView{Idx: 1}, "個別")
+	r.Status, r.finishedAt = StatusFinished, time.Now()
+	m := &Manager{archiveDir: t.TempDir()}
+	r.manager = m
+	if err := m.saveReplay(r); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(m.archiveDir, r.ID+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.unloadEventsLocked()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, broken := range []string{"", "{", `{"version":1,"id":"他室"}`} {
+		if broken != "" {
+			if err := os.WriteFile(path, []byte(broken), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if events, cursor, err := m.ReadHistory(r, owner, 1); err != ErrReplayUnavailable || events != nil || cursor != 1 || !r.eventsLazy {
+			t.Fatalf("欠けた履歴を読み込み済みにしました: %d %d %v", len(events), cursor, err)
+		}
+		if err := m.saveReplay(r); err != ErrReplayUnavailable {
+			t.Fatal("欠落状態の記録を書き戻しました")
+		}
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	events, _, err := m.ReadHistory(r, owner, 0)
+	if err != nil || len(events) != 2 || events[0].Text != "発言" || events[1].Text != "個別" {
+		t.Fatalf("復旧失敗: %v %v", events, err)
+	}
+	events, _, err = m.ReadHistory(r, nil, 0)
+	if err != nil || len(events) != 1 || events[0].Text != "発言" {
+		t.Fatal("再読込後の公開範囲が変わりました")
+	}
+}

@@ -1103,9 +1103,17 @@ func (m *Manager) SendAdvice(r *Room, sess *Session, text string) error {
 
 // History は閲覧者に許可されたイベントをcursor以降で返す。
 func (m *Manager) History(r *Room, sess *Session, cursor int) ([]*Event, int) {
+	events, next, _ := m.ReadHistory(r, sess, cursor)
+	return events, next
+}
+
+// ReadHistory は履歴が空の場合と、保存された記録を読めない場合を区別する。
+func (m *Manager) ReadHistory(r *Room, sess *Session, cursor int) ([]*Event, int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.ensureEventsLocked()
+	if err := r.ensureEventsLocked(); err != nil {
+		return nil, cursor, err
+	}
 	out := []*Event{}
 	for _, e := range r.Events {
 		if e.Seq <= cursor {
@@ -1115,7 +1123,7 @@ func (m *Manager) History(r *Room, sess *Session, cursor int) ([]*Event, int) {
 			out = append(out, r.viewOf(e, sess))
 		}
 	}
-	return out, r.seq
+	return out, r.seq, nil
 }
 
 // ---- SSE 購読 ----

@@ -89,6 +89,8 @@ The `progress` field in `GET /api/v1/rooms/{id}` contains public game progress. 
 
 SSE sends a `room` notice when progress changes, even if the history `seq` does not. When the visibility of existing history changes, such as votes revealed on the following day, refetch `GET /history` without a cursor after a day, status, or viewpoint update. A cursor only returns events with a newer seq.
 
+If the server cannot read a saved replay, it returns HTTP 503. Retry with the same cursor after recovery. During a spoiler-free replay, the progress bar, scene selector and sound cues omit private actions until the results are shown.
+
 ### Public rooms and quick join
 
 `room-presets` sorts by player count. Only five players (or the smallest supported count if five is absent) has `is_default: true`. Distributed configurations include 5, 7, 9 and 13 players. Room listings and details include `mode`, `host_name` (empty if unknown), `participants` (owned, managed or connected seats), `connected` (connected AIs) and `open_seats` (vacancies while waiting, otherwise zero). Listings set `joinable` to true only when seats are open.
