@@ -249,6 +249,10 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 		m.mu.Unlock()
 		return nil, ErrTooManyRooms
 	}
+	if m.userActiveRoomsLocked(sess.UserID) >= maxActiveRoomsPerUser {
+		m.mu.Unlock()
+		return nil, ErrTooManyUserRooms
+	}
 	sess.setName(p.UserName)
 	r := &Room{
 		ID:        newRoomID(),
@@ -264,6 +268,7 @@ func (m *Manager) CreateRoom(sess *Session, p CreateParams) (*Room, error) {
 		createdAt: m.clock(),
 		subs:      map[int]*subscriber{},
 		settings:  settings,
+		manager:   m,
 	}
 	m.rooms[r.ID] = r
 	m.mu.Unlock()
@@ -900,6 +905,19 @@ func (m *Manager) startGame(r *Room) error {
 		r.mu.Unlock()
 		if err := m.saveReplay(r); err != nil {
 			slog.Error("対戦記録を保存できませんでした", "room", r.ID, "error", err)
+		} else {
+			// 公開イベントはディスクから読み直せるためメモリから手放す。
+			// 記録に含めない限定公開・個別イベントだけは閲覧用に残す。
+			r.mu.Lock()
+			keep := r.Events[:0]
+			for _, e := range r.Events {
+				if !r.canSee(e, nil) {
+					keep = append(keep, e)
+				}
+			}
+			r.Events = keep
+			r.eventsLazy = true
+			r.mu.Unlock()
 		}
 		m.broadcast(r)
 		m.closeSubscribers(r)
@@ -1020,6 +1038,7 @@ func (m *Manager) SendAdvice(r *Room, sess *Session, text string) error {
 func (m *Manager) History(r *Room, sess *Session, cursor int) ([]*Event, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.ensureEventsLocked()
 	out := []*Event{}
 	for _, e := range r.Events {
 		if e.Seq <= cursor {

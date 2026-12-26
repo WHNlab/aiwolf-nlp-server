@@ -223,7 +223,7 @@ var errorStatuses = []struct {
 	{http.StatusConflict, []error{room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired, room.ErrNotReady, room.ErrRentalInUse}},
 	{http.StatusTooManyRequests, []error{room.ErrAdviceRateLimited, room.ErrAdviceLimit}},
 	{http.StatusUnauthorized, []error{room.ErrInvalidPhrase, room.ErrInvalidToken}},
-	{http.StatusServiceUnavailable, []error{room.ErrTooManyRooms, room.ErrRentalUnavailable, room.ErrRentalSlots, room.ErrShuttingDown, rental.ErrNoWorkers, rental.ErrUnavailable}},
+	{http.StatusServiceUnavailable, []error{room.ErrTooManyRooms, room.ErrTooManyUserRooms, room.ErrRentalUnavailable, room.ErrRentalSlots, room.ErrShuttingDown, rental.ErrNoWorkers, rental.ErrUnavailable}},
 }
 
 func errorStatus(err error) int {

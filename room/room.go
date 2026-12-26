@@ -54,6 +54,7 @@ var (
 	ErrRoomExpired              = errors.New("開始期限が切れたためルームを閉じました")
 	ErrRentalReservationExpired = errors.New("このルームのレンタルAI予約期限が切れています。新しいルームを作成してください")
 	ErrTooManyRooms             = errors.New("ルーム数が上限に達しています。しばらく待ってから作成してください")
+	ErrTooManyUserRooms         = errors.New("作成できるルーム数の上限に達しています。不要なルームを閉じてから作成してください")
 	ErrAdviceRateLimited        = errors.New("助言の送信が多すぎます。1分ほど待ってから送ってください")
 	ErrAdviceLimit              = errors.New("この試合で送れる助言の上限に達しました")
 )
@@ -169,10 +170,13 @@ type Room struct {
 	rentalDeadline   time.Time // 最初のレンタル予約で決め、席の取り直しでは延ばさない
 	archived         bool
 	archivedRoles    map[string]int
-	subs             map[int]*subscriber
-	nextSub          int
-	settings         *model.Setting
-	game             *logic.Game
+	// 対戦記録のイベント本文は閲覧時にだけ読み込み、起動後は概要だけを保持する。
+	eventsLazy bool
+	subs       map[int]*subscriber
+	nextSub    int
+	settings   *model.Setting
+	game       *logic.Game
+	manager    *Manager
 }
 
 // Session はブラウザのCookieに対応する。UserIDはルーム横断で安定させる。
@@ -464,6 +468,7 @@ func (r *Room) PrivateView(sess *Session) map[string]any {
 	if seat == nil || r.Status == StatusWaiting || r.Status == StatusStarting {
 		return nil
 	}
+	r.ensureEventsLocked()
 	out := map[string]any{
 		"agent_idx": seat.AgentIdx,
 		"role":      seat.Role,
