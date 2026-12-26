@@ -7,8 +7,8 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/util"
 )
 
-func (g *Game) getAttackVotedCandidates(votes []model.Vote) []model.Agent {
-	return util.GetCandidates(votes, func(vote model.Vote) bool {
+func (g *Game) getAttackVotedCandidates(votes []model.Vote) []*model.Agent {
+	return util.GetCandidates(votes, g.agents, func(vote model.Vote) bool {
 		return vote.Target.Role != model.R_WEREWOLF
 	})
 }
@@ -18,22 +18,21 @@ func (g *Game) doAttack() {
 	var attacked *model.Agent
 	werewolfs := g.getAliveWerewolves()
 	if len(werewolfs) > 0 {
-		candidates := make([]model.Agent, 0)
+		var candidates []*model.Agent
 		for range g.setting.AttackVoteMaxCount() {
 			g.executeAttackVote()
 			candidates = g.getAttackVotedCandidates(g.getCurrentGameStatus().AttackVotes)
 			if len(candidates) == 1 {
-				attacked = &candidates[0]
+				attacked = candidates[0]
 				break
 			}
 		}
 		if attacked == nil && !g.setting.AttackVoteAllowNoTarget() && len(candidates) > 0 {
-			rand := util.SelectRandomAgent(candidates)
-			attacked = &rand
+			attacked = util.SelectRandomAgent(candidates)
 		}
 
 		if attacked != nil && !g.isGuarded(attacked) {
-			g.getCurrentGameStatus().StatusMap[*attacked] = model.S_DEAD
+			g.getCurrentGameStatus().StatusMap[attacked] = model.S_DEAD
 			g.getCurrentGameStatus().AttackedAgent = attacked
 			view := attacked.View()
 			g.obs.OnAttack(g.id, g.currentDay, &view, false, g.gameState())
@@ -51,8 +50,10 @@ func (g *Game) doAttack() {
 }
 
 func (g *Game) isGuarded(attacked *model.Agent) bool {
-	if g.getCurrentGameStatus().Guard == nil {
+	guard := g.getCurrentGameStatus().Guard
+	if guard == nil {
 		return false
 	}
-	return g.getCurrentGameStatus().Guard.Target == *attacked && g.isAlive(&g.getCurrentGameStatus().Guard.Agent)
+	// Guardに入るエージェントは値コピーなので、同一性はIdxで比較する
+	return guard.Target.Idx == attacked.Idx && g.isAlive(g.agentByIdx(guard.Agent.Idx))
 }

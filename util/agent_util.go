@@ -6,7 +6,7 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 )
 
-func SelectRandomAgent(agents []model.Agent) model.Agent {
+func SelectRandomAgent(agents []*model.Agent) *model.Agent {
 	return agents[rand.Intn(len(agents))]
 }
 

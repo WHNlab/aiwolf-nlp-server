@@ -3,9 +3,21 @@
 [api in Japanese](/doc/ja/api.md)
 
 In addition to the WebSocket endpoint for agents (`/ws`), the server provides a read-only HTTP API for health monitoring and spectating games.
-There are no endpoints for updates such as starting/stopping games or submitting configurations.
+None of these endpoints modify anything (creating and starting rooms is done through the [Room API](#room-api-web-ui) described below).
 
-All responses include `Access-Control-Allow-Origin: *`.
+## Origin and CORS
+
+Browser access is restricted by the `Origin` header. A request is accepted if any of the following holds (on both the agent port and the web port).
+
+- There is no `Origin` header (non-browser clients)
+- The host and port of `Origin` match the request's `Host` (Python's `websocket-client` sends such an `Origin` by default)
+- The origin is listed in `server.allowed_origins`
+
+For any other `Origin`, `/ws` connections and mutating room API endpoints are rejected with `403`. `Access-Control-Allow-Origin` is returned, with `Vary: Origin`, only for origins listed in `server.allowed_origins`. `Access-Control-Allow-Credentials` is never returned, so other origins cannot read responses with cookies.
+
+To read `/realtime`, `/tts`, or the API from an external viewer on another origin, add its origin (e.g. `https://viewer.example.com`) to `server.allowed_origins`.
+
+A reverse proxy that rewrites `Host` breaks the same-host check. With nginx, set `proxy_set_header Host $http_host;` or add the public origin to `server.allowed_origins`.
 
 ## Endpoints
 
@@ -17,11 +29,13 @@ All responses include `Access-Control-Allow-Origin: *`.
 | `GET /api/v1/games` | Required | List of games in progress (not published when `server.web.enable` is `true`) |
 | `GET /api/v1/games/{id}` | Required | Current state of the specified game (same as above) |
 | `GET /api/v1/games/{id}/events` | Required | Event stream for the specified game (SSE) (same as above) |
-| `GET /realtime/...` | Required | Static delivery of realtime broadcaster logs |
-| `GET /tts/...` | Not required | Static delivery of TTS segments |
+| `GET /realtime/...` | Required | Static delivery of realtime broadcaster logs (not published when `server.web.enable` is `true`) |
+| `GET /tts/...` | Required | Static delivery of TTS segments (same as above) |
 
 Endpoints marked as "Required" demand a token only when `server.authentication.enable` is `true` in the configuration file.
 `/realtime` is exposed only when `realtime_broadcaster.enable` is `true`, and `/tts` only when `tts_broadcaster.enable` is `true`.
+However, when `server.web.enable` is `true`, neither is published because they contain roles and whispers (the files are still written).
+Authentication for `/tts` applies to every request. Segment URLs in the playlist carry no token, so the player must send the `Authorization` header.
 
 ## Authentication
 
@@ -29,23 +43,27 @@ When `server.authentication.enable` is `true`, the spectator endpoints require a
 The token is an HMAC-signed JWT using the `SECRET_KEY` environment variable as the secret key, and its claims must include `role: RECEIVER`.
 (The token used when an agent connects to `/ws` is a different one, containing `role: PLAYER` and a `team` claim indicating the team name.)
 
-Pass it in either of the following ways.
+`SECRET_KEY` must be at least 32 bytes. A server with authentication enabled fails to start when it is unset or shorter.
+Room connections with `room_id` are authenticated by the seat token (plus the internal token for rental AI), so they need no PLAYER token.
+Connections with an invalid PLAYER token or seat token are rejected with `401 Unauthorized` before the WebSocket upgrade.
+
+Pass it in either of the following ways. `/api/v1/games` is served on the agent port (default 8081), only when `server.web.enable: false`.
 
 ```bash
-curl "http://127.0.0.1:8080/api/v1/games?token=<TOKEN>"
-curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8080/api/v1/games
+curl "http://127.0.0.1:8081/api/v1/games?token=<TOKEN>"
+curl -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:8081/api/v1/games
 ```
 
 If the token is missing or invalid, `401 Unauthorized` is returned.
 
 ## Room API (Web UI)
 
-When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`server.web.host` / `server.web.port`, default 8080) starts and exposes the following room APIs.+Human viewers are identified by an HttpOnly session cookie (`aiwolf_session`), and roles and private exchanges are filtered per session according to their viewing permission.+Mutating endpoints apply a lightweight CSRF check using the Origin header.
+When `server.web.enable` is `true`, a separate HTTP server for the Web UI (`server.web.host` / `server.web.port`, default 8080) starts and exposes the following room APIs. Human viewers are identified by an HttpOnly session cookie (`aiwolf_session`), and roles and private exchanges are filtered per session according to their viewing permission. Mutating endpoints apply a CSRF check using the Origin header. Requests with a body require `Content-Type: application/json` (`; charset=` allowed), otherwise `415`. Bodies are limited to 64 KB; larger ones get `413`.
 
 | Endpoint | Description |
 | --- | --- |
 | `GET /api/v1/room-presets` | List of supported player counts, role compositions, and communication modes |
-| `GET /api/v1/rooms?status=active|finished&q=query` | List public rooms. `active` (default) includes waiting, starting, and running rooms; `finished` includes completed and aborted replays. Newest first, up to 50 |
+| `GET /api/v1/rooms?status=active\|finished&q=query` | List public rooms. `active` (default) includes waiting, starting, and running rooms; `finished` includes completed and aborted replays. Newest first, up to 50 |
 | `POST /api/v1/rooms` | Create a room (body: `room_name`, `user_name`, `agent_count`, `mode`, `is_public`, `agent_source`, `rental_agents: [{name, skill}]`; legacy `rental_name` / `rental_skill` remain supported; public by default) |
 | `POST /api/v1/rooms/{id}/join` | Join a room (body: `name`, `mode`, `agent_source`, `rental_name`, `rental_skill`; mode=participate reserves a seat) |
 | `POST /api/v1/rooms/{id}/leave` | Leave while the room is waiting |
@@ -74,6 +92,31 @@ Completed and aborted matches retain publicly viewable events and seat informati
 
 When execution or attack confirms a death, the seat status, owner perspective, and advice permission update with that event. A successfully guarded agent remains alive.
 
+The following exceptions apply to visibility during a game.
+
+- With `vote_visibility: false`, vote events are returned to nobody (living owners, dead owners with the omniscient view, or spectators) until the game ends or is aborted. With `true`, they are revealed on the following day (the omniscient view sees them on the same day).
+- An attack blocked by a guard is returned to non-omniscient viewers exactly as "no attack" (no `to_idx`, `guarded: false`, same `seq`). The target is visible only in the omniscient view and after the game.
+- In a village without a medium, medium results are visible only in the omniscient view and after the game.
+
+### Room expiry and limits
+
+- A waiting room closes one hour after creation. A room with a rental AI seat closes ten minutes after its first rental reservation (re-reserving does not extend it, and no new rental can be reserved after that deadline). Closing discards invitation tokens, disconnects agents, and sets `abort_reason`. Closed rooms are removed five minutes later.
+- Leaving a seat revokes its invitation token; the next user gets a new one. Agents cannot connect to a seat nobody owns.
+- Room creation is limited to 30 per ten minutes per client IP (429 when exceeded). `X-Forwarded-For` is not consulted, so **behind a reverse proxy all users share this limit**. Add a per-IP limit in the proxy if needed.
+- At most 100 waiting or running rooms can exist (503), and each room accepts 100 event stream connections (429).
+- Advice is limited to 1000 characters per message, 5 messages per minute and 50 per match for each seat (429). A rental AI keeps the newest 10 unread messages (4000 characters in total) until it generates a response successfully.
+- A session that belongs to no room is discarded after 24 idle hours. When 10000 sessions exist, the oldest ones that belong to no room are discarded.
+
+### Joining and error responses
+
+`mode` of `POST /api/v1/rooms/{id}/join` accepts only `participate` or `spectate` (400 otherwise). A spectating member who joins again with `participate` is assigned a free seat.
+
+Errors are returned as JSON `{"error": "..."}`, including 401 and static-file 404. Starting before the room is ready, or using rental AI while another of your rooms uses it, returns 409; no free rental slot or an unavailable rental service returns 503.
+
+When `/ws` rejects a connection after the upgrade, it sends a close frame with a reason (1008 for authentication or seat rejection, 1012 while shutting down).
+
+SSE streams send a `: connected` comment line as soon as they open and a `heartbeat` event every 25 seconds.
+
 ## Endpoint Details
 
 ### GET /api/v1/healthz
@@ -88,6 +131,7 @@ Indicates that the process is able to respond. Always returns `200 OK`.
 
 Indicates whether new connections can be accepted.
 While shutting down after receiving `SIGTERM` or similar, it returns `503 Service Unavailable` with `{"status": "draining"}`.
+During this period, `/ws` connections and room creation, joining, starting, and rental AI updates are also rejected with `503 Service Unavailable`.
 
 ```json
 { "status": "ready" }
@@ -140,10 +184,12 @@ Streams the events of the specified game via Server-Sent Events. If the game doe
 The event name is `broadcast`, and the data is the JSON of a [broadcast packet](#broadcast-packet).
 
 The most recent packet is delivered immediately upon subscribing, so a late subscriber can still obtain the current state.
-The stream ends when the game finishes.
+The stream ends when the game finishes. A `heartbeat` event is also sent every 25 seconds.
+
+This example assumes `server.web.enable: false`.
 
 ```bash
-curl -N http://127.0.0.1:8080/api/v1/games/<GAME_ID>/events
+curl -N http://127.0.0.1:8081/api/v1/games/<GAME_ID>/events
 ```
 
 ```text
@@ -207,7 +253,14 @@ Seats can run an agent hosted by the server's OpenAI API key. Players only enter
 - The owner's seat perspective opens automatically using the room session; no key phrase entry is needed.
 - `rental_name` is the team/bot name and must contain 1–6 Unicode code points. Blank defaults to `レンタルAI`. Surrounding whitespace is trimmed; control characters and `Over`, `Skip`, and `None` are rejected. External agents also use their NAME response as their bot name. Names are shared across games, voting targets, and records; collisions receive a numeric suffix within six characters.
 - Both the latest speech and history display full text. Rental agents receive a generation limit calculated from the per-talk cap, base allowance, and remaining allowance. Oversized output is shortened at a complete sentence; if none fits, an ellipsis is added. The owner receives a note when speech is shortened. Text already discarded in historical records cannot be restored.
-- Before connecting, the server verifies that the model returns a structured response (up to 35 seconds, with success or failure shared for 60 seconds). Failed seats have `rental_state: "failed"` and do not count as ready. During setup, only the seat owner (or the room creator for an additional seat) receives `rental_error`. After resolving the cause, retry through that seat's update endpoint; during the cache period it returns the previous result.
-- Generation failures during games also populate `rental_error`, cleared on recovery. Quota, authentication, and other permanent errors immediately set `degraded` without retrying. Only transient 429/5xx responses get one delayed retry. Three consecutive failures or a usage limit also set `degraded` and stop API calls for that match. Fallbacks end speech and automatically choose a legal target.
-- Readiness checks and retries count toward budgets. Explicit 4xx rejections do not count as generation cost. Failure to read or persist usage stops new requests.
+- Before connecting, the server verifies that the model returns a structured response (up to 35 seconds; only success and quota, authentication, or model-access failures are shared for 60 seconds. Disconnects, timeouts, malformed responses, and other failures are not shared, so the next check calls the API again). Failed seats have `rental_state: "failed"` and do not count as ready. During setup, only the seat owner (or the room creator for an additional seat) receives `rental_error`. After resolving the cause, retry through that seat's update endpoint; while a shared result exists, that result is returned.
+- Generation failures during games also populate `rental_error`, cleared on recovery. Quota, authentication, and model-access errors immediately set `degraded` without retrying. Transient 408/409/429/5xx responses get one delayed retry; other 4xx responses are not retried. Three consecutive failures or a usage limit also set `degraded` and stop API calls for that match. Before `degraded`, a failed speech request sends `Skip` when skipping is allowed, otherwise a short stock line, so the agent keeps its turns for the day. Targets are chosen automatically among legal candidates. After `degraded`, speech is `Over`.
+- Readiness checks and retries count toward budgets. Explicit 4xx rejections do not count as generation cost. Failure to read or persist usage stops new requests with a reason distinct from the budget limit; the next availability check retries and resumes on success. Unsaved usage is kept in memory (it is lost if the server restarts before saving recovers).
 - When `OPENAI_API_KEY` is unset, or the daily budget `AIWOLF_RENTAL_DAILY_USD` is unset, zero, or exhausted, the feature reports itself unavailable. Usage is stored in `rental-usage.json` under `AIWOLF_DATA_DIR` (default `./data`).
+- The per-match budget is `AIWOLF_RENTAL_MATCH_USD`. When unset, the smaller of the daily budget and 1 USD is used and a warning is logged at startup. Zero, non-numeric, negative, or below 0.004 stops new requests. A value above the daily budget is capped to the daily budget.
+- The daily budget rolls over at midnight Japan time (JST), regardless of the host `TZ`. Per-match usage carries over the date change and is removed when the match ends.
+- A corrupt `rental-usage.json` is moved aside to `rental-usage.json.corrupt-<timestamp>`, logged with `slog.Error`, and requests stop for that day so an unknown spend cannot exceed the budget (`"blocked": true` is persisted and survives restarts). Service resumes automatically with zero usage when the date changes. To resume on the same day:
+  1. Stop the server.
+  2. Determine today's spend from the backup file and the OpenAI usage page.
+  3. Replace `rental-usage.json` with `{"day":"YYYY-MM-DD","spent_usd":<today's spend>}` (`day` is the date in JST).
+  4. Start the server.

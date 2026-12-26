@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -21,6 +22,18 @@ var errMessageQueueFull = errors.New("受信メッセージのキューが満杯
 
 // connError は atomic.Value に同じ型で入れるためのエラーの箱。
 type connError struct{ err error }
+
+// ErrEmptyTeamName はNAME応答から末尾の数字を除いた残りが空だった場合のエラー。
+var ErrEmptyTeamName = errors.New("チーム名が空です")
+
+// WriteTimeout はWebSocketへの書き込み1回あたりの期限。
+// 内部テストで短縮できるようパッケージ変数にしてある。
+var WriteTimeout = 10 * time.Second
+
+// PingInterval / PongTimeout は待機中の半開き接続を検出するためのPing間隔と応答期限。
+// 内部テストで短縮できるようパッケージ変数にしてある。
+var PingInterval = 30 * time.Second
+var PongTimeout = 75 * time.Second
 
 // SeatContext はルーム参加席と接続を結びつけるメタ情報。
 // Webモードの /ws?seat_token=... で接続したエージェントにのみ設定される。
@@ -72,6 +85,15 @@ type Connection struct {
 	done         chan struct{}
 	ready        *atomic.Bool
 	errVal       *atomic.Value
+	keepalive    *keepaliveState
+}
+
+// keepaliveState は待機中のPing監視の状態。
+// Connectionは値でコピーされて渡るため、実体はポインタで共有する。
+type keepaliveState struct {
+	mu      sync.Mutex
+	stopped bool
+	stop    chan struct{}
 }
 
 // Done は待機中も含め、WebSocket の読み取りが終了したことを通知する。
@@ -107,8 +129,7 @@ func newConnection(conn *websocket.Conn, header *http.Header, webRoom bool) (*Co
 		slog.Error("NAMEパケットの作成に失敗しました", "error", err)
 		return nil, err
 	}
-	err = conn.WriteMessage(websocket.TextMessage, req)
-	if err != nil {
+	if err := writeWithDeadline(conn, req); err != nil {
 		slog.Error("NAMEパケットの送信に失敗しました", "error", err)
 		return nil, err
 	}
@@ -126,6 +147,9 @@ func newConnection(conn *websocket.Conn, header *http.Header, webRoom bool) (*Co
 		if err != nil {
 			return nil, err
 		}
+	} else if teamName == "" {
+		// 末尾の数字だけの名前はチーム名が空になり、未登録枠のマッチと誤って一致するため拒否する
+		return nil, ErrEmptyTeamName
 	}
 	connection := Connection{
 		TeamName:     teamName,
@@ -136,9 +160,23 @@ func newConnection(conn *websocket.Conn, header *http.Header, webRoom bool) (*Co
 		done:         make(chan struct{}),
 		ready:        &atomic.Bool{},
 		errVal:       &atomic.Value{},
+		keepalive:    &keepaliveState{stop: make(chan struct{})},
 	}
+	// 待機中の半開き接続を検出するため、Pong期限つきで定期Pingを送る。
+	// 思考中はPongを返せない同期型エージェントがいるため、ゲーム開始時にこの監視は外す。
+	conn.SetReadDeadline(time.Now().Add(PongTimeout))
+	conn.SetPongHandler(func(string) error {
+		connection.keepalive.mu.Lock()
+		defer connection.keepalive.mu.Unlock()
+		if connection.keepalive.stopped {
+			return nil
+		}
+		return conn.SetReadDeadline(time.Now().Add(PongTimeout))
+	})
 	// 開始待ちにも Ping を読み、Pong を返す。ゲーム開始後も同じ読み手を使う。
 	go connection.readMessages()
+	// PingIntervalはgoroutine内で読むとテストの書き換えと競合するため、ここで読み渡す
+	go connection.keepaliveLoop(PingInterval)
 	slog.Info("クライアントが接続しました", "team_name", connection.TeamName, "original_name", connection.OriginalName, "remote_addr", conn.RemoteAddr().String())
 	return &connection, nil
 }
@@ -171,4 +209,47 @@ func readLoop(conn *websocket.Conn, ready *atomic.Bool, messages chan<- AgentMes
 			return
 		}
 	}
+}
+
+// keepaliveLoop は待機中の接続へ定期Pingを送る。接続切断かゲーム開始で終了する。
+func (c *Connection) keepaliveLoop(interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if err := c.Conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(WriteTimeout)); err != nil {
+				slog.Warn("Pingの送信に失敗しました", "remote_addr", c.Conn.RemoteAddr().String(), "error", err)
+			}
+		case <-c.done:
+			return
+		case <-c.keepalive.stop:
+			return
+		}
+	}
+}
+
+// stopKeepalive はゲーム開始時にPing監視をやめて読み取り期限を解除する。
+// 遅れて届くPongが期限を再設定しないよう、停止フラグと期限解除を同じmutexで行う。
+func (c *Connection) stopKeepalive() {
+	if c.keepalive == nil {
+		return
+	}
+	c.keepalive.mu.Lock()
+	defer c.keepalive.mu.Unlock()
+	if c.keepalive.stopped {
+		return
+	}
+	c.keepalive.stopped = true
+	close(c.keepalive.stop)
+	c.Conn.SetReadDeadline(time.Time{})
+}
+
+// writeWithDeadline はWebSocketへの全書き込みの出口。
+// 相手が読み取りを止めても書き込みが戻らずゲーム全体を止めないよう、毎回期限を設定する。
+func writeWithDeadline(conn *websocket.Conn, data []byte) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(WriteTimeout)); err != nil {
+		return err
+	}
+	return conn.WriteMessage(websocket.TextMessage, data)
 }

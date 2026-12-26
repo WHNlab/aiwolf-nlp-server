@@ -1,15 +1,18 @@
 package transport
 
 import (
-	"io"
+	"encoding/json"
+	"errors"
 	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/aiwolfdial/aiwolf-nlp-server/rental"
 	"github.com/aiwolfdial/aiwolf-nlp-server/room"
 	"github.com/aiwolfdial/aiwolf-nlp-server/web"
 	"github.com/gin-gonic/gin"
@@ -21,18 +24,7 @@ const sessionCookieName = "aiwolf_session"
 // AI用の /ws はここに置かず、web_socket ポート側のルータだけが持つ。
 func (s *Server) buildWebRouter() *gin.Engine {
 	router := gin.New()
-	router.Use(gin.Recovery())
-	router.Use(func(c *gin.Context) {
-		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE")
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
-		}
-		c.Next()
-	})
+	router.Use(recovery(), s.cors(), limitBody(maxWebBodySize))
 
 	staticFS, err := fs.Sub(web.Static, "static")
 	if err == nil {
@@ -76,15 +68,16 @@ func (s *Server) buildWebRouter() *gin.Engine {
 
 	rooms := api.Group("/rooms")
 	rooms.GET("", s.handleListRooms)
-	rooms.POST("", s.handleCreateRoom)
-	rooms.POST("/:id/join", s.checkOrigin(), s.handleJoinRoom)
-	rooms.POST("/:id/leave", s.checkOrigin(), s.handleLeaveRoom)
-	rooms.POST("/:id/close", s.checkOrigin(), s.handleCloseRoom)
-	rooms.POST("/:id/start", s.checkOrigin(), s.handleStartRoom)
-	rooms.POST("/:id/claim", s.checkOrigin(), s.handleClaimSeat)
-	rooms.PUT("/:id/rental", s.checkOrigin(), s.handleUpdateRental)
-	rooms.PUT("/:id/rentals/:seat_id", s.checkOrigin(), s.handleUpdateRental)
-	rooms.POST("/:id/consultations", s.checkOrigin(), s.handleSendAdvice)
+	createLimit := newIPRateLimiter(createRoomLimit, createRoomWindow)
+	rooms.POST("", s.checkOrigin(), requireJSON(), createLimit.middleware(), s.handleCreateRoom)
+	rooms.POST("/:id/join", s.checkOrigin(), requireJSON(), s.handleJoinRoom)
+	rooms.POST("/:id/leave", s.checkOrigin(), requireJSON(), s.handleLeaveRoom)
+	rooms.POST("/:id/close", s.checkOrigin(), requireJSON(), s.handleCloseRoom)
+	rooms.POST("/:id/start", s.checkOrigin(), requireJSON(), s.handleStartRoom)
+	rooms.POST("/:id/claim", s.checkOrigin(), requireJSON(), s.handleClaimSeat)
+	rooms.PUT("/:id/rental", s.checkOrigin(), requireJSON(), s.handleUpdateRental)
+	rooms.PUT("/:id/rentals/:seat_id", s.checkOrigin(), requireJSON(), s.handleUpdateRental)
+	rooms.POST("/:id/consultations", s.checkOrigin(), requireJSON(), s.handleSendAdvice)
 	rooms.GET("/:id/consultations", s.handleListConsultations)
 	rooms.GET("/:id/invite", s.handleAgentInvite)
 	rooms.GET("/:id", s.handleGetRoom)
@@ -92,6 +85,51 @@ func (s *Server) buildWebRouter() *gin.Engine {
 	rooms.GET("/:id/events", s.handleRoomEvents)
 	api.GET("/rental-capabilities", s.handleRentalCapabilities)
 	return router
+}
+
+const (
+	createRoomLimit  = 30
+	createRoomWindow = 10 * time.Minute
+)
+
+// ipRateLimiter は接続元IPごとの固定窓カウンタ。
+// X-Forwarded-For は偽装できるため使わない。リバースプロキシ配下では全員で上限を共有する。
+type ipRateLimiter struct {
+	mu     sync.Mutex
+	limit  int
+	window time.Duration
+	now    func() time.Time
+	reset  time.Time
+	counts map[string]int
+}
+
+func newIPRateLimiter(limit int, window time.Duration) *ipRateLimiter {
+	return &ipRateLimiter{limit: limit, window: window, now: time.Now, counts: map[string]int{}}
+}
+
+func (l *ipRateLimiter) allow(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// 窓ごとに全消去し、IPの記録が溜まり続けないようにする。
+	if now := l.now(); !now.Before(l.reset) {
+		l.counts = map[string]int{}
+		l.reset = now.Add(l.window)
+	}
+	if l.counts[ip] >= l.limit {
+		return false
+	}
+	l.counts[ip]++
+	return true
+}
+
+func (l *ipRateLimiter) middleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !l.allow(c.RemoteIP()) {
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "ルームの作成が多すぎます。しばらく待ってから作成してください"})
+			return
+		}
+		c.Next()
+	}
 }
 
 // serveStatic はSPAの静的ファイルを返す。見つからなければindex.htmlにフォールバックしない
@@ -102,7 +140,7 @@ func (s *Server) serveStatic(c *gin.Context, fsys fs.FS, path string) {
 	}
 	data, err := fs.ReadFile(fsys, path)
 	if err != nil {
-		c.Status(http.StatusNotFound)
+		c.JSON(http.StatusNotFound, gin.H{"error": "ファイルが見つかりません"})
 		return
 	}
 	// Content-Typeは拡張子で決める。embedの自動判定は未対応。
@@ -129,18 +167,10 @@ func (s *Server) serveStatic(c *gin.Context, fsys fs.FS, path string) {
 	}
 }
 
-// checkOrigin は同一オリジン確認を行う。Webの更新APIだけに適用する。
+// checkOrigin は同一オリジンか許可リストの確認を行う。Webの更新APIだけに適用する。
 func (s *Server) checkOrigin() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		origin := c.GetHeader("Origin")
-		if origin == "" {
-			c.Next()
-			return
-		}
-		// OriginのauthorityとリクエストHostが一致することだけを認める。
-		// 部分一致だと evil.example.com:8080 のような別オリジンを通してしまう。
-		u, err := url.Parse(origin)
-		if err != nil || !strings.EqualFold(u.Host, c.Request.Host) {
+		if !s.originAllowed(c.Request) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "origin mismatch"})
 			return
 		}
@@ -164,7 +194,8 @@ func (s *Server) session(c *gin.Context) (*room.Session, bool) {
 }
 
 func (s *Server) setSessionCookie(c *gin.Context, sess *room.Session) {
-	secure := c.Request.TLS != nil
+	// TLS終端の背後は設定で指定する。X-Forwarded-Proto は偽装できるため参照しない。
+	secure := c.Request.TLS != nil || s.config.Server.Web.SecureCookie
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    sess.Token,
@@ -182,23 +213,32 @@ func (s *Server) roomParam(c *gin.Context) *room.Room {
 	return s.roomManager.GetRoom(c.Param("id"))
 }
 
-func jsonError(c *gin.Context, err error) {
-	code := http.StatusBadRequest
-	switch err {
-	case room.ErrRoomNotFound:
-		code = http.StatusNotFound
-	case room.ErrNotHost, room.ErrNotAllowed, room.ErrSeatNotClaimable:
-		code = http.StatusForbidden
-	case room.ErrRoomFull, room.ErrAlreadyStarted:
-		code = http.StatusConflict
-	case room.ErrInvalidPhrase, room.ErrInvalidToken:
-		code = http.StatusUnauthorized
-	case room.ErrNotReady:
-		code = http.StatusConflict
-	case room.ErrRentalUnavailable:
-		code = http.StatusServiceUnavailable
+// errorStatuses に無いエラーは、入力の誤りとして400にする。
+var errorStatuses = []struct {
+	code int
+	errs []error
+}{
+	{http.StatusNotFound, []error{room.ErrRoomNotFound}},
+	{http.StatusForbidden, []error{room.ErrNotHost, room.ErrNotAllowed, room.ErrSeatNotClaimable}},
+	{http.StatusConflict, []error{room.ErrRoomFull, room.ErrAlreadyStarted, room.ErrRoomExpired, room.ErrRentalReservationExpired, room.ErrNotReady, room.ErrRentalInUse}},
+	{http.StatusTooManyRequests, []error{room.ErrAdviceRateLimited, room.ErrAdviceLimit}},
+	{http.StatusUnauthorized, []error{room.ErrInvalidPhrase, room.ErrInvalidToken}},
+	{http.StatusServiceUnavailable, []error{room.ErrTooManyRooms, room.ErrRentalUnavailable, room.ErrRentalSlots, room.ErrShuttingDown, rental.ErrNoWorkers, rental.ErrUnavailable}},
+}
+
+func errorStatus(err error) int {
+	for _, status := range errorStatuses {
+		for _, target := range status.errs {
+			if errors.Is(err, target) {
+				return status.code
+			}
+		}
 	}
-	c.JSON(code, gin.H{"error": err.Error()})
+	return http.StatusBadRequest
+}
+
+func jsonError(c *gin.Context, err error) {
+	c.JSON(errorStatus(err), gin.H{"error": err.Error()})
 }
 
 // ---- ハンドラ ----
@@ -237,7 +277,7 @@ func (s *Server) handleRoomPresets(c *gin.Context) {
 }
 
 func (s *Server) handleCreateRoom(c *gin.Context) {
-	sess, fresh := s.session(c)
+	sess, _ := s.session(c)
 	var body struct {
 		RoomName     string             `json:"room_name"`
 		UserName     string             `json:"user_name"`
@@ -269,9 +309,6 @@ func (s *Server) handleCreateRoom(c *gin.Context) {
 		jsonError(c, err)
 		return
 	}
-	if fresh {
-		s.setSessionCookie(c, sess)
-	}
 	c.JSON(http.StatusOK, r.Project(sess))
 }
 
@@ -296,7 +333,6 @@ func (s *Server) handleJoinRoom(c *gin.Context) {
 		return
 	}
 	sess, _ := s.session(c)
-	s.setSessionCookie(c, sess)
 	var body struct {
 		Name        string `json:"name"`
 		Mode        string `json:"mode"`
@@ -395,29 +431,11 @@ func (s *Server) handleRoomEvents(c *gin.Context) {
 	sess, _ := s.session(c)
 	ch, cancel, ok := s.roomManager.Subscribe(r, sess)
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "room not found"})
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "このルームの同時接続数が上限に達しています"})
 		return
 	}
 	defer cancel()
-	c.Header("Cache-Control", "no-cache, no-transform")
-	c.Header("X-Accel-Buffering", "no")
-	heartbeat := time.NewTicker(25 * time.Second)
-	defer heartbeat.Stop()
-	c.Stream(func(w io.Writer) bool {
-		select {
-		case payload, ok := <-ch:
-			if !ok {
-				return false
-			}
-			c.SSEvent("room", string(payload))
-			return true
-		case <-heartbeat.C:
-			c.SSEvent("heartbeat", "{}")
-			return true
-		case <-c.Request.Context().Done():
-			return false
-		}
-	})
+	streamSSE(c, ch, "room", func(payload json.RawMessage) any { return string(payload) })
 }
 
 func (s *Server) handleClaimSeat(c *gin.Context) {

@@ -10,6 +10,7 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/matchmaking"
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/observer"
+	"github.com/gorilla/websocket"
 )
 
 // 待機部屋・マッチオプティマイザ・進行中ゲームの登録簿を持ち、マッチングとゲームの
@@ -23,6 +24,9 @@ type GameManager struct {
 	observerFactory func() observer.GameObserver
 	games           sync.Map
 	shuttingDown    atomic.Bool
+	// drainMu は running.Add を停止開始より前に限定する。
+	drainMu sync.RWMutex
+	running sync.WaitGroup
 }
 
 type gameEntry struct {
@@ -53,19 +57,31 @@ func NewGameManager(config model.Config, gameSetting *model.Setting, waitingRoom
 
 // 接続を待機部屋へ追加し、マッチが成立すればゲームを生成して開始する。
 func (m *GameManager) TryStartGame(conn model.Connection) {
+	m.drainMu.RLock()
+	defer m.drainMu.RUnlock()
+	// NAME応答を待つ間に停止が始まった接続で、新しいゲームを作らない。
+	if m.shuttingDown.Load() {
+		slog.Warn("停止準備中のため接続を切断します", "team_name", conn.TeamName)
+		// サーバ都合の切断だと分かるようにする。
+		conn.Conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, "サーバは停止準備中です"), time.Now().Add(time.Second))
+		conn.Conn.Close()
+		return
+	}
 	m.waitingRoom.AddConnection(conn.TeamName, conn)
 
 	var game *logic.Game
+	var matchID string
 	if m.matchOptimizer != nil {
 		for _, team := range m.waitingRoom.Teams() {
 			m.matchOptimizer.UpdateTeam(team)
 		}
-		matches := m.matchOptimizer.GetMatches()
-		roleMapConns, err := m.waitingRoom.GetConnectionsWithMatchOptimizer(matches)
+		// 候補の選択・接続の取り出し・進行中化を1操作で行い、対戦の二重取り出しを防ぐ
+		id, roleMapConns, err := m.matchOptimizer.ReserveMatch(m.waitingRoom)
 		if err != nil {
 			slog.Error("待機部屋からの接続の取得に失敗しました", "error", err)
 			return
 		}
+		matchID = id
 		game = logic.NewGameWithRole(&m.config, m.gameSetting, roleMapConns)
 	} else {
 		connections, err := m.waitingRoom.GetConnections()
@@ -83,13 +99,16 @@ func (m *GameManager) TryStartGame(conn model.Connection) {
 		startedAt: time.Now(),
 	})
 
+	m.running.Add(1)
 	go func() {
+		defer m.running.Done()
 		winSide := game.Start()
 		if m.matchOptimizer != nil {
+			// 役職構成が同じ別マッチと区別するため、予約したIDで結果を報告する
 			if winSide != model.T_NONE {
-				m.matchOptimizer.SetMatchEnd(game.GetRoleTeamNamesMap())
+				m.matchOptimizer.SetMatchEndByID(matchID)
 			} else {
-				m.matchOptimizer.SetMatchWeight(game.GetRoleTeamNamesMap(), 0)
+				m.matchOptimizer.SetMatchFailureByID(matchID)
 			}
 		}
 		// 終了したゲームを登録簿から取り除く。これがないとプロセス終了まで残り続ける。
@@ -124,6 +143,8 @@ func (m *GameManager) GetGame(id string) (model.GameSnapshot, bool) {
 }
 
 func (m *GameManager) BeginShutdown() {
+	m.drainMu.Lock()
+	defer m.drainMu.Unlock()
 	m.shuttingDown.Store(true)
 }
 
@@ -131,10 +152,8 @@ func (m *GameManager) IsShuttingDown() bool {
 	return m.shuttingDown.Load()
 }
 
-// 終了したゲームは自ら登録簿から抜けるため、登録簿が空になるまで待つ。
+// WaitAllFinished は開始済みゲームの後処理まで待つ。BeginShutdown の後に呼ぶ。
 func (m *GameManager) WaitAllFinished() {
-	for m.ActiveCount() > 0 {
-		time.Sleep(15 * time.Second)
-	}
+	m.running.Wait()
 	slog.Info("全てのゲームが終了しました")
 }

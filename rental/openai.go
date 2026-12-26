@@ -179,7 +179,7 @@ func (r *responsesResponse) extractText() (string, error) {
 }
 
 // reserveCall は送信ごとに予算を確保し、応答後の精算関数を返す。
-type reserveCall func() (func(usage), error)
+type reserveCall func(cost float64) (func(usage), error)
 
 // generate はゲームの期限と35秒の上限内で生成する。一時的な429/5xxだけ1回再試行する。
 func (c *openAIClient) generate(ctx context.Context, input []reqMessage, schema jsonSchema, deadline time.Time, reserve reserveCall) (*genOutput, error) {
@@ -205,7 +205,7 @@ func (c *openAIClient) generate(ctx context.Context, input []reqMessage, schema 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		settle, err := reserve()
+		settle, err := reserve(estimateCost(len(raw)))
 		if err != nil {
 			return nil, err
 		}

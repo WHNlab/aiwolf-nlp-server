@@ -22,6 +22,12 @@ import (
 
 const (
 	playlistFile = "playlist.m3u8"
+	// 1ゲームで合成待ちにできる発言数。超えた分は音声化しない。
+	ttsQueueSize = 256
+	// 終端を書いた後、視聴側が取得し終えるまで残す最低限の時間。
+	ttsRetention = time.Minute
+	// 停止時に残りの合成を待つ上限。
+	ttsCloseTimeout = 30 * time.Second
 )
 
 type TTSBroadcaster struct {
@@ -29,14 +35,31 @@ type TTSBroadcaster struct {
 	baseURL *url.URL
 	client  *http.Client
 	streams sync.Map
+	// retention は再生時間の合計から、終了後にストリームを残す時間を決める。
+	retention func(total time.Duration) time.Duration
+
+	ctx     context.Context // 合成を打ち切るための親。
+	cancel  context.CancelFunc
+	closeMu sync.Mutex
+	closed  bool
+	stop    chan struct{} // 閉じると視聴用の猶予を打ち切る。
+	workers sync.WaitGroup
 }
 
 type Stream struct {
-	isStreaming     int32
-	lastSegmentTime int64
-	segmentCounter  int64
-	playlist        *m3u8.MediaPlaylist
-	playlistMu      sync.Mutex
+	segmentCounter int64
+	playlist       *m3u8.MediaPlaylist
+	playlistMu     sync.Mutex
+	queue          chan ttsJob
+	queueMu        sync.Mutex // closed と queue への送信・close を排他する。
+	closed         bool
+	finalized      chan struct{} // 終端を書き出したら閉じる。
+	done           chan struct{} // ワーカーの終了で閉じる。
+}
+
+type ttsJob struct {
+	text    string
+	speaker int
 }
 
 func NewTTSBroadcaster(config model.Config) *TTSBroadcaster {
@@ -49,21 +72,31 @@ func NewTTSBroadcaster(config model.Config) *TTSBroadcaster {
 		}
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	return &TTSBroadcaster{
-		config:  config.TTSBroadcaster,
-		baseURL: baseURL,
+		ctx:    ctx,
+		cancel: cancel,
+		stop:   make(chan struct{}),
+		// 先頭から再生する視聴者も最後まで取得できるよう、再生時間の分だけ延ばす。
+		retention: func(total time.Duration) time.Duration { return total + ttsRetention },
+		config:    config.TTSBroadcaster,
+		baseURL:   baseURL,
 		client: &http.Client{
 			Timeout: config.TTSBroadcaster.Timeout,
 		},
 	}
 }
 
-func (t *TTSBroadcaster) Start() {
-	if err := os.MkdirAll(t.config.SegmentDir, 0755); err != nil {
-		slog.Error("セグメントディレクトリの作成に失敗しました", "error", err)
-		return
+// Start は前回のセグメントを削除する。ストリームを消さないよう、待ち受けの開始前に完了させる。
+func (t *TTSBroadcaster) Start() error {
+	if err := os.RemoveAll(t.config.SegmentDir); err != nil {
+		return fmt.Errorf("セグメントディレクトリの削除に失敗しました: %w", err)
 	}
-	t.cleanupSegments()
+	if err := os.MkdirAll(t.config.SegmentDir, 0755); err != nil {
+		return fmt.Errorf("セグメントディレクトリの作成に失敗しました: %w", err)
+	}
+	slog.Info("セグメントディレクトリのクリーンアップが完了しました")
+	return nil
 }
 
 func (t *TTSBroadcaster) getStream(id string) *Stream {
@@ -79,9 +112,9 @@ func (t *TTSBroadcaster) CreateStream(id string) {
 	}
 
 	stream := &Stream{
-		isStreaming:     0,
-		lastSegmentTime: time.Now().UnixNano(),
-		segmentCounter:  0,
+		queue:     make(chan ttsJob, ttsQueueSize),
+		finalized: make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 
 	streamDir := t.getSegmentDir(id)
@@ -101,24 +134,19 @@ func (t *TTSBroadcaster) CreateStream(id string) {
 	playlist.Closed = false
 	stream.playlist = playlist
 
+	t.closeMu.Lock()
+	defer t.closeMu.Unlock()
+	if t.closed {
+		return
+	}
 	if _, loaded := t.streams.LoadOrStore(id, stream); loaded {
 		return
 	}
 
 	t.writePlaylist(id, stream)
+	t.workers.Add(1)
+	go t.runStream(id, stream)
 	slog.Info("ストリームを作成しました", "id", id)
-}
-
-func (t *TTSBroadcaster) cleanupSegments() {
-	if err := os.RemoveAll(t.config.SegmentDir); err != nil {
-		slog.Error("セグメントディレクトリの削除に失敗しました", "error", err)
-		return
-	}
-	slog.Info("セグメントディレクトリのクリーンアップが完了しました")
-	if err := os.MkdirAll(t.config.SegmentDir, 0755); err != nil {
-		slog.Error("セグメントディレクトリの作成に失敗しました", "error", err)
-		return
-	}
 }
 
 func (t *TTSBroadcaster) getSegmentDir(id string) string {
@@ -140,74 +168,114 @@ func (t *TTSBroadcaster) writePlaylist(id string, stream *Stream) {
 	}
 }
 
+// BroadcastText は発言を合成待ちに積むだけで、合成の完了を待たない。
 func (t *TTSBroadcaster) BroadcastText(id string, text string, speaker int) {
 	if text == model.T_SKIP || text == model.T_OVER {
 		return
 	}
-
-	if t.config.Async {
-		t.broadcastTextAsync(id, text, speaker)
-	} else {
-		t.broadcastText(id, text, speaker)
-	}
-}
-
-func (t *TTSBroadcaster) broadcastTextAsync(id string, text string, speaker int) {
 	stream := t.getStream(id)
 	if stream == nil {
 		return
 	}
 
-	atomic.StoreInt32(&stream.isStreaming, 1)
-	go func() {
-		defer func() {
-			atomic.StoreInt32(&stream.isStreaming, 0)
-			atomic.StoreInt64(&stream.lastSegmentTime, time.Now().UnixNano())
-		}()
-
-		ctx, cancel := context.WithTimeout(context.Background(), t.config.Timeout)
-		defer cancel()
-
-		audioQuery, err := t.fetchAudioQuery(ctx, text, speaker)
-		if err != nil {
-			slog.Error("オーディオクエリの取得に失敗しました", "error", err, "id", id)
-			return
-		}
-
-		if _, err := t.synthesizeAndProcessAudio(ctx, audioQuery, id, stream, speaker); err != nil {
-			slog.Error("音声合成に失敗しました", "error", err, "id", id)
-		}
-	}()
+	stream.queueMu.Lock()
+	defer stream.queueMu.Unlock()
+	if stream.closed {
+		return
+	}
+	select {
+	case stream.queue <- ttsJob{text: text, speaker: speaker}:
+	default:
+		slog.Warn("音声合成の待ち行列が満杯のため、発言を破棄します", "id", id)
+	}
 }
 
-func (t *TTSBroadcaster) broadcastText(id string, text string, speaker int) {
+// CloseStream は受付を終える。残った発言はワーカーが合成してから終了する。
+func (t *TTSBroadcaster) CloseStream(id string) {
 	stream := t.getStream(id)
 	if stream == nil {
 		return
 	}
 
-	atomic.StoreInt32(&stream.isStreaming, 1)
-	defer func() {
-		atomic.StoreInt32(&stream.isStreaming, 0)
-		atomic.StoreInt64(&stream.lastSegmentTime, time.Now().UnixNano())
-	}()
+	stream.queueMu.Lock()
+	defer stream.queueMu.Unlock()
+	if !stream.closed {
+		stream.closed = true
+		close(stream.queue)
+	}
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), t.config.Timeout)
+// runStream はゲームごとに1つだけ動き、発言順を保って合成する。
+func (t *TTSBroadcaster) runStream(id string, stream *Stream) {
+	defer t.workers.Done()
+	defer close(stream.done)
+	for job := range stream.queue {
+		t.synthesizeJob(id, stream, job)
+	}
+	total := t.finalizePlaylist(id, stream)
+	close(stream.finalized)
+
+	timer := time.NewTimer(t.retention(total))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		if err := os.RemoveAll(t.getSegmentDir(id)); err != nil {
+			slog.Error("ストリームディレクトリの削除に失敗しました", "error", err, "id", id)
+		}
+	case <-t.stop:
+		// 停止時は視聴側が取得できるようファイルを残し、次回起動時に削除する。
+	}
+	t.streams.CompareAndDelete(id, stream)
+}
+
+// finalizePlaylist は終端を書き出し、再生時間の合計を返す。
+func (t *TTSBroadcaster) finalizePlaylist(id string, stream *Stream) time.Duration {
+	stream.playlistMu.Lock()
+	defer stream.playlistMu.Unlock()
+	stream.playlist.Close()
+	t.writePlaylist(id, stream)
+
+	var seconds float64
+	for _, segment := range stream.playlist.Segments {
+		if segment != nil {
+			seconds += segment.Duration
+		}
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
+
+// Close は全ストリームの受付を終え、残りの合成と終端の書き出しを待つ。
+func (t *TTSBroadcaster) Close() {
+	t.closeMu.Lock()
+	if !t.closed {
+		t.closed = true
+		close(t.stop)
+		t.streams.Range(func(key, _ any) bool {
+			t.CloseStream(key.(string))
+			return true
+		})
+	}
+	t.closeMu.Unlock()
+
+	// 合成サーバが遅くても停止できるよう、期限を過ぎたら打ち切る。
+	timer := time.AfterFunc(ttsCloseTimeout, t.cancel)
+	defer timer.Stop()
+	t.workers.Wait()
+}
+
+func (t *TTSBroadcaster) synthesizeJob(id string, stream *Stream, job ttsJob) {
+	ctx, cancel := context.WithTimeout(t.ctx, t.config.Timeout)
 	defer cancel()
 
-	audioQuery, err := t.fetchAudioQuery(ctx, text, speaker)
+	audioQuery, err := t.fetchAudioQuery(ctx, job.text, job.speaker)
 	if err != nil {
 		slog.Error("オーディオクエリの取得に失敗しました", "error", err, "id", id)
 		return
 	}
 
-	duration, err := t.synthesizeAndProcessAudio(ctx, audioQuery, id, stream, speaker)
-	if err != nil {
+	if err := t.synthesizeAndProcessAudio(ctx, audioQuery, id, stream, job.speaker); err != nil {
 		slog.Error("音声合成に失敗しました", "error", err, "id", id)
-		return
 	}
-
-	time.Sleep(time.Duration(duration * float64(time.Second)))
 }
 
 func (t *TTSBroadcaster) fetchAudioQuery(ctx context.Context, text string, speaker int) ([]byte, error) {
@@ -242,7 +310,7 @@ func (t *TTSBroadcaster) fetchAudioQuery(ctx context.Context, text string, speak
 	return queryParams, nil
 }
 
-func (t *TTSBroadcaster) synthesizeAndProcessAudio(ctx context.Context, queryParams []byte, id string, stream *Stream, speaker int) (float64, error) {
+func (t *TTSBroadcaster) synthesizeAndProcessAudio(ctx context.Context, queryParams []byte, id string, stream *Stream, speaker int) error {
 	baseURL := *t.baseURL
 	baseURL.Path = "/synthesis"
 	params := url.Values{}
@@ -252,23 +320,23 @@ func (t *TTSBroadcaster) synthesizeAndProcessAudio(ctx context.Context, queryPar
 
 	req, err := http.NewRequestWithContext(ctx, "POST", queryURL, bytes.NewBuffer(queryParams))
 	if err != nil {
-		return 0, fmt.Errorf("合成リクエスト作成に失敗しました: %w", err)
+		return fmt.Errorf("合成リクエスト作成に失敗しました: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("合成リクエスト送信に失敗しました: %w", err)
+		return fmt.Errorf("合成リクエスト送信に失敗しました: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("合成エラー: ステータスコード %d", resp.StatusCode)
+		return fmt.Errorf("合成エラー: ステータスコード %d", resp.StatusCode)
 	}
 
 	wavData, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return 0, fmt.Errorf("合成データ読み取りに失敗しました: %w", err)
+		return fmt.Errorf("合成データ読み取りに失敗しました: %w", err)
 	}
 
 	counter := atomic.AddInt64(&stream.segmentCounter, 1)
@@ -288,17 +356,22 @@ func (t *TTSBroadcaster) synthesizeAndProcessAudio(ctx context.Context, queryPar
 		BaseName:        baseName,
 	}
 
-	segmentNames, err := util.ConvertWavToSegment(segmentParams)
+	// 合成に時間を使い切っても変換できるよう、変換には別の期限を与える。
+	convertCtx, cancel := context.WithTimeout(t.ctx, t.config.Timeout)
+	defer cancel()
+
+	segmentNames, err := util.ConvertWavToSegment(convertCtx, segmentParams)
 	if err != nil {
-		return 0, fmt.Errorf("WAVからセグメントへの変換に失敗しました: %w", err)
+		return fmt.Errorf("WAVからセグメントへの変換に失敗しました: %w", err)
 	}
 
-	return t.addSegmentsToPlaylist(id, stream, segmentNames), nil
+	t.addSegmentsToPlaylist(convertCtx, id, stream, segmentNames)
+	return nil
 }
 
-func (t *TTSBroadcaster) addSegmentsToPlaylist(id string, stream *Stream, segmentNames []string) float64 {
+func (t *TTSBroadcaster) addSegmentsToPlaylist(ctx context.Context, id string, stream *Stream, segmentNames []string) {
 	if len(segmentNames) == 0 {
-		return 0
+		return
 	}
 
 	streamDir := t.getSegmentDir(id)
@@ -306,16 +379,13 @@ func (t *TTSBroadcaster) addSegmentsToPlaylist(id string, stream *Stream, segmen
 	stream.playlistMu.Lock()
 	defer stream.playlistMu.Unlock()
 
-	var totalDuration float64
 	for _, segmentName := range segmentNames {
 		segmentPath := filepath.Join(streamDir, segmentName)
-		duration, err := util.GetDuration(t.config.FfprobePath, t.config.DurationArgs, segmentPath)
+		duration, err := util.GetDuration(ctx, t.config.FfprobePath, t.config.DurationArgs, segmentPath)
 		if err != nil {
 			slog.Error("セグメント再生時間の取得に失敗しました", "error", err, "id", id, "segment", segmentName)
 			duration = t.config.TargetDuration.Seconds()
 		}
-
-		totalDuration += duration
 
 		if err := stream.playlist.AppendSegment(&m3u8.MediaSegment{
 			URI:      segmentName,
@@ -326,5 +396,4 @@ func (t *TTSBroadcaster) addSegmentsToPlaylist(id string, stream *Stream, segmen
 	}
 
 	t.writePlaylist(id, stream)
-	return totalDuration
 }

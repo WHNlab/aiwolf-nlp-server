@@ -14,6 +14,7 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/aiwolfdial/aiwolf-nlp-server/store"
 	"github.com/aiwolfdial/aiwolf-nlp-server/util"
+	"github.com/oklog/ulid/v2"
 )
 
 type MatchOptimizer struct {
@@ -63,6 +64,8 @@ func (mo *MatchOptimizer) UnmarshalJSON(data []byte) error {
 		RoleNumMap       map[string]int     `json:"role_num_map"`
 		EndedMatches     []map[string][]int `json:"ended_matches"`
 		ScheduledMatches []struct {
+			ID       string           `json:"id"`
+			State    model.MatchState `json:"state"`
 			RoleIdxs map[string][]int `json:"role_idxs"`
 			Weight   float64          `json:"weight"`
 		} `json:"scheduled_matches"`
@@ -86,8 +89,17 @@ func (mo *MatchOptimizer) UnmarshalJSON(data []byte) error {
 	mo.ScheduledMatches = make([]model.MatchWeight, len(aux.ScheduledMatches))
 	for i, scheduledMatch := range aux.ScheduledMatches {
 		mo.ScheduledMatches[i] = model.MatchWeight{
+			ID:       scheduledMatch.ID,
+			State:    scheduledMatch.State,
 			RoleIdxs: make(map[model.Role][]int),
 			Weight:   scheduledMatch.Weight,
+		}
+		// id/stateを持たない古い保存形式は予約待ちとして補完する
+		if mo.ScheduledMatches[i].ID == "" {
+			mo.ScheduledMatches[i].ID = ulid.Make().String()
+		}
+		if mo.ScheduledMatches[i].State == "" {
+			mo.ScheduledMatches[i].State = model.MatchStateScheduled
 		}
 		for role, idxs := range scheduledMatch.RoleIdxs {
 			mo.ScheduledMatches[i].RoleIdxs[model.RoleFromString(role)] = idxs
@@ -112,6 +124,12 @@ func NewMatchOptimizer(config model.Config) (*MatchOptimizer, error) {
 	if err := json.Unmarshal(data, &mo); err != nil {
 		slog.Error("マッチオプティマイザのパースに失敗しました", "error", err)
 		return nil, err
+	}
+	// 中断前に取り出したままのマッチは予約待ちに戻す。進行中のまま残ると二度と消化されない。
+	for i := range mo.ScheduledMatches {
+		if mo.ScheduledMatches[i].State == model.MatchStateInProgress {
+			mo.ScheduledMatches[i].State = model.MatchStateScheduled
+		}
 	}
 	mo.store = st
 	if err := mo.validateConfig(config); err != nil {
@@ -182,30 +200,73 @@ func NewMatchOptimizerFromConfig(config model.Config) (*MatchOptimizer, error) {
 	return mo, nil
 }
 
-func (mo *MatchOptimizer) GetMatches() []map[model.Role][]string {
+// ReserveMatch は候補マッチの選択・待機部屋からの接続の取得・進行中へのマークを
+// 一つの操作として行う。同じ対戦を複数のゲームへ取り出さないため、
+// 取り出しから進行中化までオプティマイザのロックで直列化する。
+// ロックの取得順は常にオプティマイザ→待機部屋（待機部屋はオプティマイザを呼ばない）。
+func (mo *MatchOptimizer) ReserveMatch(wr *WaitingRoom) (string, map[model.Role][]model.Connection, error) {
 	mo.mu.Lock()
 	defer mo.mu.Unlock()
-	count := 0
-	for _, match := range mo.ScheduledMatches {
-		if match.Weight > 0.0 {
-			count++
-		}
-	}
-	if count == 0 && mo.InfiniteLoop {
-		slog.Info("スケジュールされたマッチがないため、新たに追加します")
-		mo.append()
-	}
-	matches := []map[model.Role][]string{}
-	for _, match := range mo.ScheduledMatches {
-		matches = append(matches, util.IdxMatchToTeamNameMatch(mo.IdxTeamMap, match.RoleIdxs))
-	}
-	sort.Slice(mo.ScheduledMatches, func(i, j int) bool {
+
+	// 重み0のマッチも再試行はするが最後に回すため、候補を見る前に並べ替える
+	sort.SliceStable(mo.ScheduledMatches, func(i, j int) bool {
 		return mo.ScheduledMatches[i].Weight > mo.ScheduledMatches[j].Weight
 	})
-	return matches
+
+	if !mo.hasPositiveScheduledMatch() && mo.InfiniteLoop {
+		slog.Info("重みのあるスケジュール済みマッチがないため、新たに追加します")
+		mo.appendLocked()
+	}
+
+	for i := range mo.ScheduledMatches {
+		match := &mo.ScheduledMatches[i]
+		if match.State != model.MatchStateScheduled {
+			continue
+		}
+		teamMatch, ok := mo.registeredTeamMatch(match.RoleIdxs)
+		if !ok {
+			continue
+		}
+		roleMapConns, ok := wr.TakeConnectionsIfReady(teamMatch)
+		if !ok {
+			continue
+		}
+		match.State = model.MatchStateInProgress
+		mo.save()
+		slog.Info("マッチを進行中にしました", "match_id", match.ID)
+		return match.ID, roleMapConns, nil
+	}
+	return "", nil, errors.New("実行可能なスケジュール済みマッチがありません")
+}
+
+func (mo *MatchOptimizer) hasPositiveScheduledMatch() bool {
+	for _, match := range mo.ScheduledMatches {
+		if match.State == model.MatchStateScheduled && match.Weight > 0.0 {
+			return true
+		}
+	}
+	return false
+}
+
+// registeredTeamMatch は役職idxのマッチをチーム名のマッチへ変換する。
+// 未登録・空のチームidxを含むマッチは空チーム名の接続と誤って一致するため除外する。
+func (mo *MatchOptimizer) registeredTeamMatch(roleIdxs map[model.Role][]int) (map[model.Role][]string, bool) {
+	for _, idxs := range roleIdxs {
+		for _, idx := range idxs {
+			team, exists := mo.IdxTeamMap[idx]
+			if !exists || team == "" {
+				return nil, false
+			}
+		}
+	}
+	return util.IdxMatchToTeamNameMatch(mo.IdxTeamMap, roleIdxs), true
 }
 
 func (mo *MatchOptimizer) UpdateTeam(team string) {
+	if team == "" {
+		slog.Warn("空のチーム名は登録できません")
+		return
+	}
 	mo.mu.Lock()
 	defer mo.mu.Unlock()
 	for _, t := range mo.IdxTeamMap {
@@ -228,17 +289,16 @@ func (mo *MatchOptimizer) UpdateTeam(team string) {
 
 func (mo *MatchOptimizer) initialize() error {
 	mo.mu.Lock()
+	defer mo.mu.Unlock()
 	slog.Info("マッチオプティマイザを初期化します")
 	mo.EndedMatches = []map[model.Role][]int{}
 	mo.ScheduledMatches = []model.MatchWeight{}
-	mo.mu.Unlock()
-	return mo.append()
+	return mo.appendLocked()
 }
 
-func (mo *MatchOptimizer) append() error {
-	mo.mu.Lock()
-	defer mo.mu.Unlock()
-
+// appendLocked はmo.muを保持した状態で呼ぶこと。
+// 呼び出し側がロック中にこれを呼べるよう、ここではロックを取らない。
+func (mo *MatchOptimizer) appendLocked() error {
 	theoretical, roles := util.CalcTheoretical(mo.RoleNumMap, mo.GameCount, mo.TeamCount)
 	slog.Info("各役職の理論値を計算しました", "theoretical", theoretical)
 
@@ -258,11 +318,7 @@ func (mo *MatchOptimizer) append() error {
 
 	if bestMatches != nil {
 		for _, match := range bestMatches {
-			mw := model.MatchWeight{
-				RoleIdxs: match,
-				Weight:   1.0,
-			}
-			mo.ScheduledMatches = append(mo.ScheduledMatches, mw)
+			mo.ScheduledMatches = append(mo.ScheduledMatches, model.NewMatchWeight(match))
 		}
 		if err := mo.save(); err != nil {
 			slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)
@@ -273,43 +329,42 @@ func (mo *MatchOptimizer) append() error {
 	return errors.New("最適なマッチングが見つかりませんでした")
 }
 
-func (mo *MatchOptimizer) SetMatchEnd(match map[model.Role][]string) {
+// SetMatchEndByID は指定IDの進行中マッチを終了済みとして履歴へ移す。
+func (mo *MatchOptimizer) SetMatchEndByID(id string) {
 	mo.mu.Lock()
 	defer mo.mu.Unlock()
-	idxMatch := util.TeamNameMatchToIdxMatch(mo.IdxTeamMap, match)
-
-	for i, scheduledMatch := range mo.ScheduledMatches {
-		if scheduledMatch.Equal(model.MatchWeight{RoleIdxs: idxMatch}) {
+	for i, match := range mo.ScheduledMatches {
+		if match.ID == id {
+			mo.EndedMatches = append(mo.EndedMatches, match.RoleIdxs)
 			mo.ScheduledMatches = append(mo.ScheduledMatches[:i], mo.ScheduledMatches[i+1:]...)
-			slog.Info("スケジュールされたマッチから削除しました", "length", len(mo.ScheduledMatches))
-
-			mo.EndedMatches = append(mo.EndedMatches, idxMatch)
-			slog.Info("マッチ履歴を追加しました", "length", len(mo.EndedMatches))
+			slog.Info("スケジュールされたマッチから削除しました", "match_id", id, "length", len(mo.ScheduledMatches))
+			slog.Info("マッチを終了済みにしました", "match_id", id, "length", len(mo.EndedMatches))
 			if err := mo.save(); err != nil {
 				slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)
 			}
 			return
 		}
 	}
-	slog.Warn("スケジュールされたマッチが見つかりませんでした")
+	slog.Warn("指定されたマッチが見つかりませんでした", "match_id", id)
 }
 
-func (mo *MatchOptimizer) SetMatchWeight(match map[model.Role][]string, weight float64) {
+// SetMatchFailureByID は指定IDのマッチを予約待ちへ戻す。
+// 失敗した対戦も最後尾で再試行するため、重みは0にする。
+func (mo *MatchOptimizer) SetMatchFailureByID(id string) {
 	mo.mu.Lock()
 	defer mo.mu.Unlock()
-	idxMatch := util.TeamNameMatchToIdxMatch(mo.IdxTeamMap, match)
-
-	for i, scheduledMatch := range mo.ScheduledMatches {
-		if scheduledMatch.Equal(model.MatchWeight{RoleIdxs: idxMatch}) {
-			mo.ScheduledMatches[i].Weight = weight
-			slog.Info("スケジュールされたマッチの重みを設定しました", "weight", weight)
+	for i, match := range mo.ScheduledMatches {
+		if match.ID == id {
+			mo.ScheduledMatches[i].State = model.MatchStateScheduled
+			mo.ScheduledMatches[i].Weight = 0
+			slog.Info("マッチを失敗として予約待ちに戻しました", "match_id", id)
 			if err := mo.save(); err != nil {
 				slog.Error("マッチオプティマイザの保存に失敗しました", "error", err)
 			}
 			return
 		}
 	}
-	slog.Warn("スケジュールされたマッチが見つかりませんでした")
+	slog.Warn("指定されたマッチが見つかりませんでした", "match_id", id)
 }
 
 func (mo *MatchOptimizer) save() error {

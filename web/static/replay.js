@@ -19,6 +19,24 @@ export function visibleTimeline(events) {
     .sort((a, b) => (a.seq || 0) - (b.seq || 0));
 }
 
+// 再生位置は件数ではなく最後に表示した seq で引き継ぐ。終了や死亡で視点が広がると
+// 過去の囁きなどが途中に挿入され、件数では既読の場面へ戻ってしまう。
+export function carryPosition(prevTimeline, pos, timeline) {
+  const lastSeq = pos > 0 ? prevTimeline?.[Math.min(pos, prevTimeline.length) - 1]?.seq ?? 0 : 0;
+  return timeline.filter(e => e.seq <= lastSeq).length;
+}
+
+// 試合途中から開いた場合は、席の生死や日付と揃うよう末尾から始める。終了試合は最初から再生する。
+export function resumePosition(prevTimeline, pos, timeline, status) {
+  if (!prevTimeline?.length && !REPLAYABLE_STATUS.includes(status)) return timeline.length;
+  return carryPosition(prevTimeline, pos, timeline);
+}
+
+// 画面を開いたまま試合が終わったか。この場合は結果を即表示し、再生は手動にする。
+export function endedWhileWatching(prevStatus, status) {
+  return !REPLAYABLE_STATUS.includes(prevStatus) && REPLAYABLE_STATUS.includes(status);
+}
+
 // イベント適用直後の公開フェーズ。vote までは議論中、execute 以降は昼の結果発表。
 export function phaseAfterEvent(e) {
   switch (e?.type) {

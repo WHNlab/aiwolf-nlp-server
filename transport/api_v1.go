@@ -1,9 +1,9 @@
 package transport
 
 import (
-	"io"
 	"net/http"
 
+	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/gin-gonic/gin"
 )
 
@@ -35,7 +35,7 @@ func (s *Server) registerAPI(router *gin.Engine) {
 	}
 	games := api.Group("/games")
 	if s.config.Server.Authentication.Enable {
-		games.Use(receiverAuthMiddleware())
+		games.Use(s.receiverAuthMiddleware())
 	}
 	games.GET("", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"games": s.manager.ListGames()})
@@ -68,17 +68,6 @@ func (s *Server) registerAPI(router *gin.Engine) {
 			return
 		}
 		defer cancel()
-		c.Stream(func(w io.Writer) bool {
-			select {
-			case packet, ok := <-ch:
-				if !ok {
-					return false
-				}
-				c.SSEvent("broadcast", packet)
-				return true
-			case <-c.Request.Context().Done():
-				return false
-			}
-		})
+		streamSSE(c, ch, "broadcast", func(packet model.BroadcastPacket) any { return packet })
 	})
 }
