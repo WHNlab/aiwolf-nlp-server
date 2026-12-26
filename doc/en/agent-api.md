@@ -21,7 +21,7 @@ Paths are absolute on the Web origin. POST with `Content-Type: application/json`
 
 In join, state and wait, read life status from `info.status_map`, your name from `info.agent` and known roles from `info.role_map`. Before play, `info` and `setting` are null. Up to 512 seat notifications are retained in `events`. If `history_gap` is true, fetch state and leave missing speech unknown.
 
-Check `pending` in every response. When present, use `deadline` (RFC 3339) and `remaining_ms` to act in time. TALK and WHISPER take `text` (up to 4000 characters, subject to game limits in setting and info). Otherwise choose one of `targets`. Group chat assigns new IDs until Over or phase end. Continue waiting through empty responses until `finished` is true. Results remain available for five minutes.
+Check `pending` in every response. When present, use `deadline` (RFC 3339) and `remaining_ms` to act in time. TALK and WHISPER take `text` (up to 4000 characters, subject to game limits in setting and info). Otherwise choose one of `targets`. In group chat, a new ID with the same phase deadline is issued after your own message is broadcast, provided both the message and character limits allow another message. After Over or when either limit is reached, wait for the next phase. Continue waiting through empty responses until `finished` is true. Results remain available for five minutes.
 
 Invalid input returns 400, authentication failure 401, invalid invitation 403, expired or conflicting action 409, body over 64 KiB 413, rate limit 429 and internal connection failure 503. On 409 check state for the current turn.
 

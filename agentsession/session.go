@@ -22,8 +22,8 @@ type packet struct {
 	Setting  map[string]any `json:"setting,omitempty"`
 	Talks    []any          `json:"talk_history,omitempty"`
 	Whispers []any          `json:"whisper_history,omitempty"`
-	Talk     any            `json:"new_talk,omitempty"`
-	Whisper  any            `json:"new_whisper,omitempty"`
+	Talk     map[string]any `json:"new_talk,omitempty"`
+	Whisper  map[string]any `json:"new_whisper,omitempty"`
 	Owner    any            `json:"owner_messages,omitempty"`
 }
 
@@ -51,7 +51,7 @@ type SeatSession struct {
 	history         map[int]map[string]any
 	events          []packet
 	cursor          int
-	pending         *request
+	pending, sent   *request
 	done            map[string]Action
 }
 
@@ -59,6 +59,15 @@ func (s *SeatSession) signal() { close(s.changed); s.changed = make(chan struct{
 
 func field(m map[string]any, key string) map[string]any { v, _ := m[key].(map[string]any); return v }
 func number(m map[string]any, key string) int           { v, _ := m[key].(float64); return int(v) }
+
+func (s *SeatSession) canSpeak() bool {
+	for _, key := range []string{"remain_count", "remain_length"} {
+		if n, ok := s.info[key].(float64); ok && n <= 0 {
+			return false
+		}
+	}
+	return true
+}
 
 func (s *SeatSession) targets(kind string) []string {
 	var out []string
@@ -86,7 +95,7 @@ func (s *SeatSession) receive(p packet) bool {
 	defer s.mu.Unlock()
 	defer s.signal()
 	if p.Request == "NAME" {
-		s.pending = nil
+		s.pending, s.sent = nil, nil
 		s.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
 		return s.conn.WriteMessage(websocket.TextMessage, []byte(s.name)) == nil
 	}
@@ -120,9 +129,23 @@ func (s *SeatSession) receive(p packet) bool {
 	}
 	s.events = append(s.events, p)
 	if strings.HasSuffix(p.Request, "_BROADCAST") {
+		// 自分の発言が反映された残量を確認してから、同じフェーズの次の手番を渡す。
+		if r := s.sent; r != nil && p.Request == r.kind+"_BROADCAST" {
+			msg := p.Talk
+			if r.kind == "WHISPER" {
+				msg = p.Whisper
+			}
+			if msg["agent"] != nil && msg["agent"] == s.info["agent"] {
+				s.sent = nil
+				if s.canSpeak() {
+					r.id = rand.Text()
+					s.pending = r
+				}
+			}
+		}
 		return true
 	}
-	s.pending = nil
+	s.pending, s.sent = nil, nil
 	if p.Request == "FINISH" {
 		s.finished = true
 		return false
@@ -133,6 +156,9 @@ func (s *SeatSession) receive(p packet) bool {
 	switch kind {
 	case "TALK", "WHISPER":
 		if r.free {
+			if !s.canSpeak() {
+				return true
+			}
 			timeout = number(field(s.setting, strings.ToLower(kind)), "duration")
 		}
 	case "VOTE", "DIVINE", "GUARD", "ATTACK":
@@ -249,9 +275,8 @@ func (m *Manager) Act(token string, a Action) (map[string]any, error) {
 		return nil, ErrConnect
 	}
 	s.done[a.ID] = a
-	if r.free && value != "Over" {
-		r.id = rand.Text()
-		s.pending = r
+	if r.free && strings.TrimSpace(value) != "Over" {
+		s.sent = r
 	}
 	s.signal()
 	return ok, nil
