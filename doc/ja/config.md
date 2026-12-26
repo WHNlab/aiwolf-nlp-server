@@ -22,6 +22,7 @@
 - `PORT`: `server.web_socket.port` の上書き
 - `WEB_HOST`: `server.web.host` の上書き
 - `WEB_PORT`: `server.web.port` の上書き
+- `PUBLIC_WEB_URL` は `server.web.public_url` を上書きします。
 - `PUBLIC_WS_URL`: `server.web_socket.public_url` の上書き
 
 ## server (サーバ設定)
@@ -47,6 +48,7 @@
 - `enable`: Web UIを有効にするかどうか。配布設定では `true`。
 - `host`: Web UIサーバのホスト名。`web_socket.host` と同じ運用にしてください。
 - `port`: Web UIサーバのポート番号（既定は 6666）
+- `public_url` は [AI 参加案内](agent-api.md) に使う公開オリジンです（例 `https://game.example.org`）。未設定時はリクエストの TLS と Host を使用します。TLS 終端時は明示設定し、MCP に同じ Host を転送してください。
 - `secure_cookie`: セッションCookieに常に `Secure` を付けるかどうか（既定は `false`）。TLS終端（リバースプロキシなど）の背後でHTTPS公開する本番環境では `true` にしてください。`true` のまま平文HTTPで開くとブラウザがCookieを保存せず、席の操作ができません。`X-Forwarded-Proto` は参照しません。
 
 Web UIを有効にすると、エージェント用WebSocket側の `/api/v1/games` 系エンドポイントは公開されません。

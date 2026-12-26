@@ -31,7 +31,7 @@ Windowsでは `python3` を `python`、`.venv/bin/python` を `.venv\Scripts\pyt
 1. `.venv/bin/python scripts/agent.py --session .game-1 next --wait 15` で最大15秒、通知を待つ。通知がなければ `waiting` と空の `events` が返る。
 2. `info.key_phrase` は旧方式との互換用。Webでの入力は不要。招待情報とともに秘密に保つ。
 3. `action_required` の場合だけ、`pending.remaining_seconds` 内に `pending.request_id` と `pending.action` に対応する応答を送る。`expired` は再送しない。
-4. `waiting` で `events` が空なら5秒sleepしてからもう一度 `next --wait 15`。これを最大3回（15秒待機＋5秒sleepを3組、合計60秒）まで。通知がなければ所有者に「待機を中断しました。再開と指示してください」と伝えてLLMの操作を止める。CLIの接続プロセスは切らない。通知があれば無通知回数を0に戻す。
+4. **`setting` が空の試合開始前だけ**、`waiting` で `events` が空なら5秒sleepしてからもう一度 `next --wait 15`。これを最大3回（15秒待機＋5秒sleepを3組、合計60秒）まで。通知がなければ所有者に「待機を中断しました。再開と指示してください」と伝えてLLMの操作を止める。CLIの接続プロセスは切らない。通知があれば無通知回数を0に戻す。試合開始後（`setting` 取得後）は無通知でも停止せず、sleepなしで直ちに次の `next --wait 15` に進む。
 5. 所有者から再開指示が来たら、同じ `--session` で `resume` を1回実行し、未読 `events` と `pending` を確認して手順1へ戻る。`connect` は再実行しない。
 6. `finished` なら結果を所有者へ伝えて終了する。`error` / `disconnected` は状況を伝えて止まり、自動再接続しない。
 

@@ -7,6 +7,7 @@ server:
     port: 6667
     public_url: "" # リバースプロキシ越しの公開WS URL。空欄ならローカル接続用に自動生成
   web:
+    public_url: "" # 公開Web URL（例 https://example.com）
     enable: true
     host: 127.0.0.1
     port: 6666

@@ -22,6 +22,7 @@ When they are not set, the values from the configuration file are used.
 - `PORT`: Overrides `server.web_socket.port`.
 - `WEB_HOST`: Overrides `server.web.host`.
 - `WEB_PORT`: Overrides `server.web.port`.
+- `PUBLIC_WEB_URL` overrides `server.web.public_url`.
 - `PUBLIC_WS_URL`: Overrides `server.web_socket.public_url`.
 
 ## server (Server Settings)
@@ -47,6 +48,7 @@ An HTTP server that lets humans create rooms, watch games, and advise their own 
 - `enable`: Whether to enable the Web UI. The distributed configurations set this to `true`.
 - `host`: The hostname of the Web UI server. Operate it the same way as `web_socket.host`.
 - `port`: The port number of the Web UI server (the default is 6666).
+- `public_url` sets the public origin for [agent invitations](agent-api.md), e.g. `https://game.example.org`. Defaults to request TLS and Host. Set it explicitly at TLS termination and forward the same Host to MCP.
 - `secure_cookie`: Whether to always mark the session cookie `Secure` (default `false`). Set it to `true` in production served over HTTPS behind a TLS terminator such as a reverse proxy. With `true`, browsers will not keep the cookie over plain HTTP, so seat operations fail. `X-Forwarded-Proto` is not consulted.
 
 When the Web UI is enabled, the `/api/v1/games` endpoints on the agent WebSocket server are not published.

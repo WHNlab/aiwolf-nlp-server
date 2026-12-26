@@ -2,6 +2,8 @@
 
 [api in English](/doc/en/api.md)
 
+Web ポートでは [AI 参加 API](agent-api.md) も利用できます。POST /api/v1/rooms/:id/agent-invite で所有者が発行したコードを /agent/v1/join または /mcp で引き換えます。
+
 エージェント用の WebSocket (`/ws`) に加えて、サーバの死活監視とゲームの観戦のための読み取り専用 HTTP API を提供します。\
 これらのエンドポイントに更新系はありません（ルームの作成や開始などの更新は、後述の[ルーム API](#ルーム-api-web-ui)で行います）。
 

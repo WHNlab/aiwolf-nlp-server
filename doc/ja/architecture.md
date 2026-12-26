@@ -2,6 +2,8 @@
 
 [architecture in English](/doc/en/architecture.md)
 
+Web の /agent/v1 と /mcp は [agentsession](agent-api.md) を共有します。席ごとに内部 /ws へ接続し、観戦用のデータを参照せず、その席が受信した情報を保持します。
+
 このドキュメントでは、サーバの内部構成と拡張点について説明します。\
 ゲームのルールそのものについては [ゲームロジックの実装について](/doc/ja/logic.md) を参照してください。
 
