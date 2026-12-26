@@ -39,9 +39,16 @@ func (m *Manager) startSweeper() {
 			interval = defaultSweepInterval
 		}
 		go func() {
-			for range time.Tick(interval) {
-				m.pruneExpired()
-				m.pruneSessions()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-m.stopSweep:
+					return
+				case <-ticker.C:
+					m.pruneExpired()
+					m.pruneSessions()
+				}
 			}
 		}()
 	})

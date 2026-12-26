@@ -308,3 +308,41 @@ func TestWaitingDeadlineFollowsRentalSeats(t *testing.T) {
 		t.Fatal("閉室後も開始期限が残っています")
 	}
 }
+
+func TestShutdownClosesWaitingSeatsAndStopsSweep(t *testing.T) {
+	m, _, _ := newClockedManager(t)
+	r, _ := createRoom(t, m, "external")
+	client, err := dialSeat(t, m, r.ID, r.Seats[0].Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.BeginShutdown()
+	m.BeginShutdown()
+	expectClosed(t, client)
+	select {
+	case <-m.stopSweep:
+	default:
+		t.Fatal("停止時に定期処理が残っています")
+	}
+	if status(r) != StatusClosed {
+		t.Fatal("停止時に待機部屋が残っています")
+	}
+}
+
+func TestRoomLookupDoesNotWaitForOtherReplay(t *testing.T) {
+	m, _, _ := newClockedManager(t)
+	r, _ := createRoom(t, m, "external")
+	slow, _ := createRoom(t, m, "external")
+	slow.mu.Lock()
+	defer slow.mu.Unlock()
+	found := make(chan *Room, 1)
+	go func() { found <- m.GetRoom(r.ID) }()
+	select {
+	case got := <-found:
+		if got != r {
+			t.Fatal("指定した部屋が取得できません")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("他の部屋の読込に巻き込まれました")
+	}
+}

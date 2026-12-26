@@ -257,6 +257,12 @@ func (m *Manager) saveReplay(r *Room) error {
 	return os.Rename(tmp.Name(), filepath.Join(m.archiveDir, saved.ID+".json"))
 }
 
+// 閉室直後は、閲覧者が終了理由を取得する時間を残す。
+func (r *Room) expiredLocked(now time.Time) (old, closed bool) {
+	return !r.finishedAt.IsZero() && now.Sub(r.finishedAt) >= replayRetention,
+		r.Status == StatusClosed && now.Sub(r.closedAt) >= closedRoomRetention
+}
+
 func (m *Manager) pruneExpired() {
 	m.mu.Lock()
 	var expired []string
@@ -264,12 +270,7 @@ func (m *Manager) pruneExpired() {
 	for id, r := range m.rooms {
 		r.mu.Lock()
 		m.expireLocked(r)
-		if r.Status == StatusFinished || r.Status == StatusAborted {
-			m.releaseSeatsLocked(r)
-		}
-		old := !r.finishedAt.IsZero() && now.Sub(r.finishedAt) >= replayRetention
-		// 閉室直後は閲覧者が結果を取得するため、少しだけ残す。
-		closed := r.Status == StatusClosed && now.Sub(r.closedAt) >= closedRoomRetention
+		old, closed := r.expiredLocked(now)
 		r.mu.Unlock()
 		if old || closed {
 			delete(m.rooms, id)

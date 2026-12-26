@@ -44,13 +44,30 @@ type Manager struct {
 	now           func() time.Time // テストで時刻を差し替える。nilならtime.Now
 	sweepInterval time.Duration
 	sweepOnce     sync.Once
+	stopSweep     chan struct{}
 }
 
 // BeginShutdown 以降はルームの作成・参加・開始と、レンタルAIの再接続を拒否する。
 func (m *Manager) BeginShutdown() {
 	m.drainMu.Lock()
 	defer m.drainMu.Unlock()
+	if m.draining {
+		return
+	}
 	m.draining = true
+	if m.stopSweep != nil {
+		close(m.stopSweep)
+	}
+	// HTTPのShutdownではUpgrade済みの接続は閉じられない。開始済みゲームだけを残す。
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rooms {
+		r.mu.Lock()
+		if r.Status == StatusWaiting {
+			m.closeRoomLocked(r, ErrShuttingDown.Error())
+		}
+		r.mu.Unlock()
+	}
 }
 
 func (m *Manager) isShuttingDown() bool {
@@ -135,6 +152,7 @@ func NewManager(base model.Config, observerFactory func() observer.GameObserver)
 		newObserve: observerFactory,
 		rooms:      map[string]*Room{},
 		sessions:   map[string]*Session{},
+		stopSweep:  make(chan struct{}),
 	}
 }
 
@@ -327,7 +345,13 @@ func (m *Manager) createRoom(sess *Session, p CreateParams, allowCreate func() b
 		return nil, ErrInvalidInput
 	}
 
+	m.drainMu.Lock()
+	if m.draining {
+		m.drainMu.Unlock()
+		return nil, ErrShuttingDown
+	}
 	m.mu.Lock()
+	m.drainMu.Unlock()
 	if m.activeRoomsLocked() >= maxActiveRooms {
 		m.mu.Unlock()
 		return nil, ErrTooManyRooms
@@ -416,10 +440,22 @@ func (m *Manager) addPlaceholderSeatsLocked(r *Room) {
 }
 
 func (m *Manager) GetRoom(id string) *Room {
-	m.pruneExpired()
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.rooms[id]
+	r := m.rooms[id]
+	m.mu.Unlock()
+	if r == nil {
+		return nil
+	}
+	// 履歴・画像・イベントの各要求で、保持期間内の全試合をロックしない。
+	r.mu.Lock()
+	m.expireLocked(r)
+	old, closed := r.expiredLocked(m.clock())
+	r.mu.Unlock()
+	if old || closed {
+		m.pruneExpired()
+		return nil
+	}
+	return r
 }
 
 // ListRooms は公開ルームのみを状態・名前・IDで探す。
