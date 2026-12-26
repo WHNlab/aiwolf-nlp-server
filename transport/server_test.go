@@ -251,6 +251,31 @@ func TestNameDeadlineReleased(t *testing.T) {
 	expectPong(t, conn)
 }
 
+func TestRoomDropsSilentAgentAfterName(t *testing.T) {
+	oldPing, oldPong := model.PingInterval, model.PongTimeout
+	model.PingInterval, model.PongTimeout = 30*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { model.PingInterval, model.PongTimeout = oldPing, oldPong })
+	s, url := newTestServer(t, testConfig(t, true, false))
+	host, _ := s.roomManager.GetOrCreateSession("")
+	r, err := s.roomManager.CreateRoom(host, room.CreateParams{UserName: "主", AgentCount: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := dial(t, r.InviteFor(host, url)["ws_url"].(string), nil)
+	readName(t, client)
+	if err := client.WriteMessage(websocket.TextMessage, []byte("Muse")); err != nil {
+		t.Fatal(err)
+	}
+	waitConnected(t, r, host, 1)
+	// NAMEの直後に応答が途絶えた席を、接続済みの人数に含め続けない。
+	waitConnected(t, r, host, 0)
+	client.SetPingHandler(func(string) error { return nil })
+	expectClosed(t, client)
+	if r.Project(host)["participants"] != 1 {
+		t.Fatal("切断したAIの持ち主まで退室しました")
+	}
+}
+
 func TestHTTPServerTimeouts(t *testing.T) {
 	srv := newHTTPServer(":0", http.NotFoundHandler())
 	if srv.ReadHeaderTimeout <= 0 || srv.IdleTimeout <= 0 || srv.WriteTimeout != 0 {

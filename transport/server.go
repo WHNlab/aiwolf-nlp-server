@@ -317,9 +317,7 @@ func (s *Server) handleConnections(w http.ResponseWriter, r *http.Request) {
 		ws.Close()
 		return
 	}
-	// 読み取りgoroutineが動き出しているため、並行に呼べる net.Conn 側で期限を解除する。
-	ws.NetConn().SetReadDeadline(time.Time{})
-
+	// NAMEの期限は接続生成時にPongの期限に切り替わる。解除はゲーム開始時に行う。
 	// seat_token付き接続はルームの席に割り当てる。無ければ従来の待機部屋へ。
 	if isRoom {
 		if err := s.roomManager.AgentJoin(roomID, query.Get("seat_token"), conn); err != nil {
