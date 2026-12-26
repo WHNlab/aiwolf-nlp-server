@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
@@ -142,6 +143,12 @@ func (m *Manager) InitArchive() error {
 	return nil
 }
 
+// ディスクに保存しない私信を残しつつ、スライス末尾の公開イベントへの参照も解放する。
+func (r *Room) unloadEventsLocked() {
+	r.Events = slices.DeleteFunc(r.Events, func(e *Event) bool { return r.canSee(e, nil) })
+	r.eventsLazy = true
+}
+
 // ensureEventsLocked はアーカイブ済みルームのイベントを閲覧時にだけ読み込む。r.mu 保持中に呼ぶ。
 // 読み込みに失敗した記録は空のままにし、閲覧ごとの読み直しはしない。
 func (r *Room) ensureEventsLocked() {
@@ -163,6 +170,19 @@ func (r *Room) ensureEventsLocked() {
 		slog.Warn("対戦記録のイベントを読み込めませんでした", "path", path, "error", err)
 		return
 	}
+	// OnlyIdxは公開ファイルに残らない。終了時も本人が生前に知った判定だけを復元する。
+	for i := range saved.Events {
+		e := &saved.Events[i]
+		r.seq = max(r.seq, e.Seq)
+		switch e.Type {
+		case "divine_result":
+			if e.FromIdx != nil {
+				e.OnlyIdx = []int{*e.FromIdx}
+			}
+		case "medium_result":
+			e.OnlyIdx = r.idxOfRole("MEDIUM")
+		}
+	}
 	// 記録へ保存されない限定公開・個別イベントはメモリに残っているため、seq順に併合する。
 	merged := make([]*Event, 0, len(saved.Events)+len(r.Events))
 	i, j := 0, 0
@@ -182,11 +202,6 @@ func (r *Room) ensureEventsLocked() {
 		merged = append(merged, r.Events[j])
 	}
 	r.Events = merged
-	for _, e := range saved.Events {
-		if e.Seq > r.seq {
-			r.seq = e.Seq
-		}
-	}
 }
 
 func (m *Manager) saveReplay(r *Room) error {

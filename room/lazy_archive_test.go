@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,53 @@ import (
 	"github.com/aiwolfdial/aiwolf-nlp-server/model"
 	"github.com/oklog/ulid/v2"
 )
+
+func TestOwnerKnowledgeSurvivesReplayReload(t *testing.T) {
+	for _, role := range []string{"SEER", "MEDIUM"} {
+		t.Run(role, func(t *testing.T) {
+			g, owner, _ := visibilityRoom(true)
+			r := g.room
+			r.Seats[0].Role = role
+			r.Seats[1].GameName = "シオン"
+			target := model.AgentView{Idx: 2, Role: model.R_WEREWOLF}
+			if role == "SEER" {
+				g.OnDivine("", 1, model.AgentView{Idx: 1}, target, model.GameState{})
+			} else {
+				g.OnExecute("", 1, &target, model.GameState{})
+			}
+			g.OnOwnerMessage("", 1, model.AgentView{Idx: 1}, "推理メモ")
+			g.OnExecute("", 2, &model.AgentView{Idx: 1, Role: model.RoleFromString(role)}, model.GameState{})
+			r.Status, r.finishedAt = StatusFinished, time.Now()
+			before := r.PrivateView(owner)["knowledge"].(map[string]any)
+			key := map[string]string{"SEER": "divine_results", "MEDIUM": "medium_results"}[role]
+			if len(before[key].([]map[string]any)) != 1 {
+				t.Fatalf("生存中の結果が1件ではありません: %v", before)
+			}
+			m := &Manager{archiveDir: t.TempDir()}
+			if err := m.saveReplay(r); err != nil {
+				t.Fatal(err)
+			}
+			r.manager = m
+			r.mu.Lock()
+			r.unloadEventsLocked()
+			r.mu.Unlock()
+			if len(r.Events) != 1 || !r.Events[0].Private {
+				t.Fatal("保存後の私信が保持されませんでした")
+			}
+			for _, e := range r.Events[len(r.Events):cap(r.Events)] {
+				if e != nil {
+					t.Fatal("保存後に私信以外の参照が残っています")
+				}
+			}
+			if after := r.PrivateView(owner)["knowledge"]; !reflect.DeepEqual(before, after) {
+				t.Fatalf("対戦記録を再読込すると本人の知識が変わります: %v → %v", before, after)
+			}
+			if len(eventsOfType(g, owner, "owner_note")) != 1 || len(eventsOfType(g, nil, "owner_note")) != 0 {
+				t.Fatal("対戦記録の読込で私信の閲覧範囲が変わりました")
+			}
+		})
+	}
+}
 
 func TestUserRoomLimitBlocksOnlyTheSameHost(t *testing.T) {
 	m, _ := newBatchRentalManager(t)

@@ -907,17 +907,8 @@ func (m *Manager) startGame(r *Room) error {
 		if err := m.saveReplay(r); err != nil {
 			slog.Error("対戦記録を保存できませんでした", "room", r.ID, "error", err)
 		} else {
-			// 公開イベントはディスクから読み直せるためメモリから手放す。
-			// 記録に含めない限定公開・個別イベントだけは閲覧用に残す。
 			r.mu.Lock()
-			keep := r.Events[:0]
-			for _, e := range r.Events {
-				if !r.canSee(e, nil) {
-					keep = append(keep, e)
-				}
-			}
-			r.Events = keep
-			r.eventsLazy = true
+			r.unloadEventsLocked()
 			r.mu.Unlock()
 		}
 		m.broadcast(r)
